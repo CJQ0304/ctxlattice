@@ -179,8 +179,8 @@ ctxlattice/                                  # 仓库根
 │   └── test_arms_parity.py                  # 两臂 S 段逐字节相同、差异仅在历史段
 └── docs/design/
     ├── ARCHITECTURE.md                      # 本文
-    ├── MEASUREMENT-SPEC.md                  # 项目负责人定义（已有）
-    ├── TRANSCRIPT-FORMAT.md                 # 项目负责人定义（已有）
+    ├── MEASUREMENT-SPEC.md                  # 验收口径（已有）
+    ├── TRANSCRIPT-FORMAT.md                 # 验收口径（已有）
     └── STORE-SCHEMA.md                      # 宋砚秋（存储层）
 ```
 
@@ -721,7 +721,7 @@ F16 的两条证据路径都是"库里存的第 n 轮，不是我这个进程发
 
 #### P7 的口径变更（原「单写者假设」作废）
 
-原 P7 继承自 `ctx.py` 取舍 #9（无文件锁）。现按项目负责人对存储层的要求升级为并发安全。
+原 P7 继承自 `ctx.py` 取舍 #9（无文件锁）。现按存储层的硬要求升级为并发安全。
 变更理由不是"做得到"，而是**"免费的"**：`BEGIN IMMEDIATE` 本来就要用（解决锁升级死锁），
 partial unique 索引本来就要建（解决幂等归并）。保留弱承诺的唯一效果是让实现者以为"随便写写就行"，
 从而不去做 `readonly` 连接自愈这类必需防御。
@@ -1173,7 +1173,7 @@ send(U_t) →
 
 ### 5.4 为什么 `frozen_text` 放进 plan，而不是单独一张表
 
-项目负责人已锁定「F 必须是持久化产物 + 哈希，装配期只读不算」。落地方式有两种，我选了前者：
+已锁定「F 必须是持久化产物 + 哈希，装配期只读不算」。落地方式有两种，我选了前者：
 
 | 方案 | 优点 | 缺点 |
 |---|---|---|
@@ -1604,9 +1604,9 @@ cost_eq_i = billable_i·p + cached_i·p·δ
 > 会变，才叫证据；不会变，它只是**一个恒等于正常的指标**——而恒等于正常的指标，
 > 是唯一一种永远不会红的测试。
 
-> **同一条链上三个团队角色各踩两次，一共四次**：`grep 0` 冒充"没有"、读计数冒充"有效"、
+> **同一条链上三个环节各踩两次，一共四次**：`grep 0` 冒充"没有"、读计数冒充"有效"、
 > `rev` 不变冒充"没写"、patch 不存在的对象冒充"变异生效"。
-> 四种外观，一个病根——**阴性结果被当成阳性证据**（评审 的收口句）。
+> 四种外观，一个病根——**阴性结果被当成阳性证据**（一句话收口）。
 > 这句话值得单独记住，因为它解释了为什么"多加一个检查"经常让系统更不可信：
 > 新检查的阴性结论会被当成"这里没问题"，而它可能只是**没测到**。
 > 所以每加一条检查，都要同时回答：**它什么时候会红？** 答不出来的，别加。
@@ -1786,7 +1786,7 @@ pre-check 立刻变成唯一能命中"同 generation、不同内容"的探针—
 > Memory 与 SQLite 各一遍，冲突/损坏事件 **0 条**（`tests/test_single_driver_no_fork.py`）。
 > 这条正控是"单次即够"的**前提**：若合法用法会撞，单次判决就等于自己把自己打死。
 
-**判据（评审 补的，比我的表格更可记）：**
+**判据（后来补的一条，比表格更好记）：**
 
 > 可达性判据问的是"在正确实现下有没有可达输入"，答案有两种——
 > **有足够多输入 → 这个分支是「检出」**，译法指向**触发它的人**；
@@ -1917,7 +1917,7 @@ degraded 初值 = True
 下一轮  → 清标记需 读∧写∧压缩 全健康（第 2 层：让清标记看见它）
 ```
 
-> **判据（评审 收口）：事件是流水，状态是快照；任何一条事件，要么改一个状态位，
+> **判据（一句话收口）：事件是流水，状态是快照；任何一条事件，要么改一个状态位，
 > 要么它就不该被写。** 只进环形缓冲的事件，在 payload 上等于没发生过——
 > 而 1024 条的环形缓冲还会先把旧的那条挤掉，于是"出过事"这件事连流水都不剩。
 
@@ -2064,7 +2064,7 @@ F16 会记录 `concurrent_driver` 的出口有**四处**，处置完全相同（
 #### 写盘期出口命中的那一轮：**`degraded` 必须是 True**
 
 > 本小节此前写的是反面结论（「当轮 `degraded=False`，这是设计不是漏标」）。
-> 按团队的撤回纪律，记录留三段，不删。
+> 按「撤回必须留痕」的纪律，记录留三段，不删。
 
 **① 错的原话**：「写侧出口在写盘失败时触发，而那一刻 payload 早已定稿（`send()` 的返回在写盘之前就确定了）……
 所以那一轮 `degraded=False`，当轮唯一的可观测面是 `stats().store_writable`。
@@ -2194,7 +2194,7 @@ transcript 的 meta/附带文件 → attribute_lines（T/P/R/E 行）
 
 补充指标（`boundary_count` / `boundary_share` / `boundary_cost_share` /
 `degraded_turns` / `over_budget_turns`）走 `report.md` 与 `turns.csv` 的列，
-**不改 json 字段名**（SPEC §7：改字段名 = 改口径 = 需重新评审）。
+**不改 json 字段名**（SPEC §7：改字段名 = 改口径 = 需重新确认）。
 
 ---
 
@@ -2204,7 +2204,7 @@ transcript 的 meta/附带文件 → attribute_lines（T/P/R/E 行）
 
 | # | 非目标 | 理由 / 若确需 |
 |---|---|---|
-| N1 | 多租户、鉴权、ACL | 项目负责人已锁；单写者假设（P7） |
+| N1 | 多租户、鉴权、ACL | 已锁；单写者假设（P7） |
 | N2 | HTTP / RPC / MCP 服务 | SDK 返回 payload，发请求是调用方的事。需要服务化时在外面套一层，不动内核 |
 | N3 | 向量检索 / embedding / 语义召回 | A1；且不可复现（§8.5） |
 | N4 | **LLM 侧归属抽取** | A1 的核心：T/P/R 由调用方（模型）给，SDK 只校验+持久化 |
@@ -2227,9 +2227,9 @@ transcript 的 meta/附带文件 → attribute_lines（T/P/R/E 行）
 |---|---|---|---|
 | Q1 | SQLite schema、事务隔离级别、索引设计 | 宋砚秋（`STORE-SCHEMA.md`，已交付） | 必须兑现 §4.5 的 P1–P10；端口签名见 §4.5，**不要改签名，可加内部方法**（本轮新增 `read_turns_with_hashes`：正文与指纹**一次事务交出**，不许拆两个方法，见 P10） |
 | Q2 | `snapshot()` 如何做到"一致只读视图"（WAL / 单连接 / 读写锁） | 宋砚秋（已定：WAL + 读事务 + `BEGIN IMMEDIATE` 写） | P1、P2 是硬要求；`snapshot_id` 定义见 **P6**——⚠️ **它不等于 `body_hash[:16]`**，两者输入集不相交（见 §4.5「两个哈希的分工」） |
-| Q3 | 实现顺序与拆工 | 霍承钧 | 建议顺序：`text → model → policy → tokens → store(Memory) → render → attribution → assembler → freeze → relevance → session → store_sqlite → arms → bench`。**`assembler` 必须在 `store_sqlite` 之前落地**，否则容易被存储细节污染 |
+| Q3 | 实现顺序与拆工 | 已定 | 建议顺序：`text → model → policy → tokens → store(Memory) → render → attribution → assembler → freeze → relevance → session → store_sqlite → arms → bench`。**`assembler` 必须在 `store_sqlite` 之前落地**，否则容易被存储细节污染 |
 | Q4 | 回归与拦截点 | 关千锤 | 最高优先级：`test_prefix_stability.py`（I1）与 `test_no_false_boundary.py`（A7）。其次 `test_failopen.py`（§10 十六行中挑 6 类高风险注入，**F16 必在其中**）与 `test_arms_parity.py` |
-| Q5 | `MEASUREMENT-SPEC §2` 的 `[R] 最近 K 轮` 措辞澄清 | ✅ 已确认（项目负责人已改 SPEC §2） | K 是**段起点**参数，不是滑动窗口宽度。见 §5.3 注 |
+| Q5 | `MEASUREMENT-SPEC §2` 的 `[R] 最近 K 轮` 措辞澄清 | ✅ 已确认（SPEC §2 已改） | K 是**段起点**参数，不是滑动窗口宽度。见 §5.3 注 |
 | Q6 | `system.md` 的正文由谁定 | 待定 | C1 只要求 S 在两臂间逐字节相同且会话内不变；正文内容可后续迭代（改 S 会使旧 plan 失效 → PLAN_INVALID 重建，行为正确） |
 
 ---
