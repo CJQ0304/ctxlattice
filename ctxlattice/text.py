@@ -6,7 +6,7 @@
    （继承 ``ctx.py`` 取舍 #10）。否则同一份存储在 NFC/NFD 环境下会判出不同的键，
    确定性从根上崩掉。
 2. **校验** ``check_*()``：每条规则给中文定位（含字段名与长度实例），
-   延续 ``ctx.py`` 的 ``_check_*`` 风格。未知叶子种类**立即报错**（I8）。
+   延续 ``ctx.py`` 的 ``_check_*`` 风格。未知叶子种类**立即报错**（I9）。
 3. **指纹** ``body_key`` / ``sha16`` / ``snapshot_id``：确定性、可复现。
 
 指纹与 ``ctx.py`` ``_body_key`` 的三处**故意差异**（SCHEMA §4.2）：
@@ -227,7 +227,7 @@ def check_scope(scope: str | None, where: str) -> None:
 
 
 def check_leaf_kind(kind: str) -> str:
-    """叶子种类白名单。**未知种类立即报错，绝不默认当 R**（I8）。"""
+    """叶子种类白名单。**未知种类立即报错，绝不默认当 R**（I9）。"""
     if kind not in LEAF_KINDS:
         raise InvariantError(
             "内部错误：未知的叶子种类 %r（只支持 %s）。"
