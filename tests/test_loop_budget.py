@@ -200,30 +200,50 @@ class TestLoopTimeBudget(unittest.TestCase):
                       budget=Budget(max_ticks=3))
         session.close()
 
-    def test_a_real_recorder_supplies_the_clock(self):
-        """``recorder=Recorder(...)`` 且**不显式传** ``clock=`` 时，时间预算仍然生效。
+    def test_borrowed_clock_never_moves_so_ticks_do_not_fire(self):
+        """从 ``recorder`` 借钟：能构造（不抛），但那个钟不会自己走 → 时间预算不触发。
 
-        这条盯的是 README 那种写法：`Recorder.clock` 一旦没暴露，构造期就会抛
-        "开了 max_ticks 却没有钟"，而假记录器（自带 ``.clock``）让整个套件永远是绿的。
-
-        ⚠️ 也顺手钉住一个**已知的粒度**：``LogicalClock`` 只由 Recorder 在记 span 时
-        推进，所以一个 span 事件 = 1 tick，``max_ticks`` 实际表达的是"还能记多少个
-        span 事件"（本用例 max_ticks=6 只跑了 3 步，每步 3 个 span）。要按**步**计时
-        就传一个自己走的钟（见上一条用例）。
+        这条就是 A7 的时钟版在 loop 侧的证据：**Recorder 不推进宿主钟**，所以
+        "开三个 span"不会消费三格预算 —— 少观测也一样跑满步数上界。
         """
         store, session = make_session("loop10")
         rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
         result = AgentLoop(session=session, llm=tool_forever(),
                            tools={"read_file": lambda a: "ok"},
-                           budget=Budget(max_steps=20, max_ticks=6),
-                           recorder=rec).run("README 里的那种写法")
+                           budget=Budget(max_steps=5, max_ticks=6),
+                           recorder=rec).run("借来的钟不会走")
         session.close()
 
         self.assertEqual(result.stop_reason, StopReason.BUDGET_EXHAUSTED)
-        self.assertLess(len(result.steps), 20, "时间预算没生效：recorder 的钟没被取到")
-        self.assertIn("逻辑时间", result.detail or "")
-        self.assertGreater(rec.clock.now_tick(), 6,
-                           "tick 应当由 Recorder 的 span 事件推进（每步 2~3 个 span）")
+        self.assertEqual(len(result.steps), 5, "钟没走，时间预算不该触发")
+        self.assertIn("步数", result.detail or "")
+        self.assertEqual(rec.clock.now_tick(), 0, "宿主钟被推进了：观测在改控制流")
+
+    def test_recorder_does_not_change_the_loop_at_all(self):
+        """★ 只写不判的直接证据：同一 clock、同一序列，**带与不带 recorder 的 steps 必须相同**。
+
+        之前的写法（Recorder 推进宿主钟）下，这一条会得到 3 步 vs 20 步 —— 也就是
+        "多开几个观测点就换了结论"。现在两者都跑满步数上界。
+        """
+        steps: list[int] = []
+        clock = LogicalClock()          # ★ 两臂用**同一个** clock 实例
+        for with_recorder in (False, True):
+            store, session = make_session("loop11")
+            rec = (Recorder(store=store, session_id="s1", clock=clock)
+                   if with_recorder else None)
+            result = AgentLoop(session=session, llm=tool_forever(),
+                               tools={"read_file": lambda a: "ok"},
+                               budget=Budget(max_steps=20, max_ticks=6),
+                               recorder=rec, clock=clock).run("同一序列，两种观测配置")
+            session.close()
+            steps.append(len(result.steps))
+
+        self.assertEqual(steps[0], steps[1],
+                         "带 recorder 与不带 recorder 的步数不同（%d vs %d）："
+                         "观测层改变了控制流" % (steps[0], steps[1]))
+        self.assertEqual(steps, [20, 20], "两组都应当跑满 max_steps=20")
+        self.assertEqual(clock.now_tick(), 0,
+                         "整段跑完宿主钟被推进了：观测在改控制流")
 
 
 class TestLoopTokenBudget(unittest.TestCase):

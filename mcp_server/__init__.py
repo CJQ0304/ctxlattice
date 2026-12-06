@@ -36,6 +36,19 @@ def _import_fastmcp():
     return FastMCP
 
 
+def mcp_available() -> bool:
+    """可选依赖在不在。给 ``__main__`` 用：**先判依赖，再解析参数**。
+
+    不调 ``build_server()`` 来试探：那会连带把三个 tool 注册一遍，而"依赖在不在"
+    这个问题不该有副作用。
+    """
+    try:
+        from mcp.server.fastmcp import FastMCP     # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def build_server(db_path: str, store_id: str = "default"):
     """构造一个只挂三个 tool 的 MCP 服务端（未安装 ``mcp`` 时抛 ImportError）。
 
@@ -43,16 +56,16 @@ def build_server(db_path: str, store_id: str = "default"):
     "会产生一轮、有副作用"：模型按描述决定要不要重试，描述漏了它就会把
     transcript 刷长。
 
-    ⚠️ **P9 在这个形状下的检出窗口不存在**（这是已知缺口，不是 bug）。会话层的
-    ``_check_foreign_driver`` 靠"同一条 Session 里两次观察"成立，而本服务的
-    每个 tool 调用都新建一个 ``Session``，``_writes_halted`` 随它一起销毁。于是两个
-    驱动（MCP + 本地 SDK）交替写同一条会话时，两条对话会**静默地混进同一条 turn
-    链**，一次 ``concurrent_driver`` 都不会出现；库里每一行都合法、payload 也照常
-    产出。`tests/test_mcp_tools.py` 用两条用例钉住了这件事（会混、且无信号）以及
-    "长驻 Session 的形状仍然检得出来"。
+    **P9 靠"进程内复用同一个 Session"才检出得来。** ``_writes_halted`` 挂在
+    ``Session`` 上，若每个 tool 调用都新建一个 Session，它就等于每次被清零 ——
+    两个驱动交替写时四条轮次会全部成功、``concurrent_driver`` 一次都不出现，
+    而库里每一行都合法（发号是串行的、轮次连续）。所以 ``mcp_server.tools``
+    按 ``(库绝对路径, store_id)`` 维持长驻 Session 与每键一把锁：停写位跨调用有效，
+    之后的调用会报 ``store_writable=False`` 且 ``degrade_reason="concurrent_driver"``。
 
-    => **这个服务必须是该 store 的唯一写者。** 本地 SDK 请换一个 ``store_id``
-    （会话 id 由它派生：``s-<store_id>``），不要指向同一个库里的同一个 store。
+    这仍然**不是**"库层面的互斥"：本服务只能保护自己的进程。所以部署上仍需
+    **这个服务是该 store 的唯一写者** —— 本地 SDK 请换一个 ``store_id``
+    （会话 id 由它派生：``s-<store_id>``），别指向同一个库里的同一个 store。
     """
     FastMCP = _import_fastmcp()
     server = FastMCP("ctxlattice")
@@ -70,24 +83,26 @@ def build_server(db_path: str, store_id: str = "default"):
     def memory_assemble(user_text: str) -> dict:
         """装配并**发出一轮**：返回这一轮输入包的 token 数、指纹、是否降级、是否边界。
 
-        注意：本工具**有副作用** —— 它会 append 一轮对话（不是预览）。
-        返回的 sha16 是输入包字节的指纹：同一份历史 + 同一句 user_text 应当得到
-        同一个 sha16；不同就说明这一轮不在设计路径上（看 degraded）。
+        注意：本工具**有副作用** —— 它会 append 一轮对话（不是预览）。连续调用会带
+        missing_assistant 标记，因为上一轮的回复从未登记（本服务没有"登记回复"的
+        tool），那是诚实的记录而不是错误。返回的 sha16 是输入包字节的指纹：同一份
+        历史 + 同一句 user_text 应当得到同一个 sha16。store_writable=False 表示本会话
+        已停写（degrade_reason 说明原因，concurrent_driver 即"同一会话有第二个驱动"）。
         """
         return _memory_assemble(db_path, store_id, user_text)
 
     @server.tool()
     def trace_query(session_id: str) -> dict:
-        """读一条会话的轨迹树（只读，不产生任何轮次）：返回 {trace_id, spans}。
+        """读一条会话的轨迹树（只读，不产生任何轮次、不写库）：返回 {trace_id, spans}。
 
         spans 是 OTLP 形状的节点列表，按 (start_tick, 发芽次序) 排序；
         kind ∈ {turn, llm_call, tool_call, compaction}，status=unclosed 表示
         "开始了但没有结论"（进程在 span 内被杀），它是正确的记录，不是超时。
-        不会产生轮次或 span；首次打开一个新库时会补必需的种子行。
+        只有被记录器写过的 span 才有得读；本服务自己不产 span。
         """
         return _trace_query(db_path, session_id, store_id)
 
     return server
 
 
-__all__ = ["MISSING_MCP_HINT", "build_server"]
+__all__ = ["MISSING_MCP_HINT", "build_server", "mcp_available"]

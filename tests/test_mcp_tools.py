@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -24,14 +25,22 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ctxlattice import Recorder, Session, SqliteStore  # noqa: E402
 from ctxlattice.clock import LogicalClock  # noqa: E402
-from mcp_server.tools import memory_assemble, memory_write, trace_query  # noqa: E402
+from ctxlattice.errors import StoreError  # noqa: E402
+from mcp_server.tools import (  # noqa: E402
+    _entry,
+    close_all,
+    memory_assemble,
+    memory_write,
+    trace_query,
+)
 
 PACKAGE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                            "mcp_server")
 
 #: ``mcp_server`` 允许 import 的顶层模块：标准库 + ``ctxlattice`` 的**公开面**
 #: + ``mcp``（这正是本包要包的那个可选依赖）。
-ALLOWED_MODULES = {"__future__", "argparse", "mcp", "sys", "typing", "ctxlattice"}
+ALLOWED_MODULES = {"__future__", "argparse", "dataclasses", "mcp", "os", "sys",
+                   "threading", "typing", "ctxlattice"}
 #: 无论怎么引都不许出现的模块（存储实现细节）。
 FORBIDDEN_MODULES = {"sqlite3"}
 
@@ -75,7 +84,26 @@ class _TempDb(unittest.TestCase):
         self.db = os.path.join(self.tmp, "mcp.db")
 
     def tearDown(self) -> None:
+        # 长驻会话会把文件的句柄一直握着 —— 不先关掉，Windows 上这个目录删不掉
+        close_all()
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _rows(self) -> tuple[int, int, int]:
+        """库里的"账本"三件套：store 行数 / session 行数 / ``turn_seq`` 之和。
+
+        拿它当"只读查询到底写没写"的判据 —— 比库文件的 mtime 可靠：WAL 下 mtime 会
+        因为检查点而变，而这三样只在真的写数据时才变。用 ``sqlite3`` 直读（测试文件
+        不受 mcp_server 的 import 纪律约束），顺便避免碰存储的私有成员。
+        """
+        conn = sqlite3.connect(self.db)
+        try:
+            return (
+                conn.execute("SELECT COUNT(*) FROM store").fetchone()[0],
+                conn.execute("SELECT COUNT(*) FROM session").fetchone()[0],
+                conn.execute("SELECT COALESCE(SUM(turn_seq), 0) FROM session").fetchone()[0],
+            )
+        finally:
+            conn.close()
 
     def turns(self, store_id: str = "demo") -> int:
         store = SqliteStore(self.db, store_id=store_id)
@@ -152,64 +180,99 @@ class TestTraceQuery(_TempDb):
         self.assertEqual(self.turns(), before, "trace_query 只读，不许产生轮次")
 
     def test_unknown_session_is_an_empty_trace(self):
+        memory_write(self.db, "demo", ["T 甲", "  P 乙", "    R 丙"])   # 先把库建出来
+        before = self._rows()
         result = trace_query(self.db, "s-不存在", "demo")
         self.assertIsNone(result["trace_id"])
         self.assertEqual(result["spans"], [])
-        # 首次打开会补种子行（store/session），但**不许**产生轮次或 span：
-        # "只读"在这里的定义是"不碰对话数据"，不是"一个字节都不写"。
-        self.assertEqual(self.turns(), 0)
+        self.assertEqual(self._rows(), before,
+                         "只读查询改了库（种子行 / 迁移 / 任何写）")
 
-
-class TestP9KnownGap(_TempDb):
-    """P9 在"一次调用一个 Session"的形状下**检不出来** —— 已知缺口，钉在这里。"""
-
-    def test_alternating_stateless_drivers_interleave_with_no_signal(self):
-        """两个"每次调用新建 Session"的驱动交替写：两条对话混进同一条 turn 链，
-        而**一次 ``concurrent_driver`` 都不出现**。
-
-        为什么这条能成立：``_check_foreign_driver`` 需要"同一条 Session 里两次观察"
-        才能定案，而每次调用都是全新的 Session —— 检出窗口根本不存在。库里的每一行
-        都合法（发号是串行的、轮次连续），所以没有任何一层会不满意。
-
-        这不是 bug，是部署约束：**MCP 服务必须是该 store 的唯一写者**。
-        工具描述里必须照这个说，别写"某侧会永久停写"——那句话在这个形状下是假的。
-        """
-        reasons: list[str | None] = []
-
-        def mcp_driver(text: str) -> None:
-            memory_assemble(self.db, "demo", text)          # 一次调用一个 Session
-
-        def local_driver(text: str) -> None:
-            store = SqliteStore(self.db, store_id="demo")
-            session = Session.open(store=store)
-            try:
-                payload = session.send(text)
-                reasons.append(payload.degrade_reason)
-            finally:
-                session.close()
-
-        mcp_driver("MCP-1")
-        local_driver("LOCAL-1")
-        mcp_driver("MCP-2")
-        local_driver("LOCAL-2")
-
-        store = SqliteStore(self.db, store_id="demo")
+    def test_read_only_store_rejects_write_transactions(self):
+        """``read_only=True`` 的写事务必须在**开事务那一刻**就抛，不是等语句失败。"""
+        memory_write(self.db, "demo", ["T 甲", "  P 乙", "    R 丙"])
+        store = SqliteStore(self.db, store_id="demo", read_only=True)
         store.open()
         try:
-            texts = [turn.user_text for turn in store.read_turns(1, 4)]
+            with self.assertRaises(StoreError):
+                store.begin(write=True)
+            self.assertTrue(store.read_spans("s-demo") == (),
+                            "只读连接应当能读（这里会话里没有 span）")
         finally:
             store.close()
-        self.assertEqual(texts, ["MCP-1", "LOCAL-1", "MCP-2", "LOCAL-2"],
-                         "两条对话真的被混进了同一条 turn 链（正是缺口本身）")
-        self.assertNotIn("concurrent_driver", reasons,
-                         "检出竟然生效了：如果这条红，说明检测被加强了 —— "
-                         "请同时改 mcp_server 里那段『检出窗口不存在』的说明")
 
-    def test_long_lived_sessions_still_detect_the_second_driver(self):
-        """对照：两个**长驻** Session 交替 send，检出仍然有效。
+    def test_query_on_a_missing_file_is_an_error_not_a_new_database(self):
+        """``read_only`` 下"库不存在"必须报错，而不是**顺手建一个新库**。
 
-        没有这条，"上面那条没检出"就分不清是"形状架空了检测"还是"检测压根坏了"。
+        这一条是"只查不写"的最后一道：若能静默建库，查询就变成了建库。
         """
+        missing = os.path.join(self.tmp, "不存在.db")
+        with self.assertRaises(StoreError):
+            trace_query(missing, "s-demo", "demo")
+        self.assertFalse(os.path.exists(missing), "只读查询把库文件建出来了")
+
+
+class TestP9AcrossCalls(_TempDb):
+    """P9 靠**进程内复用长驻 Session** 才跨调用有效 —— 这是修复过的一处缺口。"""
+
+    def test_same_store_shares_one_long_lived_session(self):
+        """同一 ``(库, store)`` 的两次调用拿到**同一个** Session 对象。
+
+        这是停写位能跨调用生效的唯一前提：``_writes_halted`` 挂在 Session 上，
+        每次新建一个就等于每次都把它清零。
+        """
+        memory_write(self.db, "demo", ["T 甲", "  P 乙", "    R 丙"])
+        memory_write(self.db, "demo", ["T 甲", "  P 乙", "    R 丁"])
+        self.assertIs(_entry(self.db, "demo").session, _entry(self.db, "demo").session,
+                      "同一 (库, store) 起了两个驱动")
+        # 不同 store 必须是不同的驱动（否则就是全局串行化）
+        self.assertIsNot(_entry(self.db, "demo").session, _entry(self.db, "别的").session)
+
+    def test_second_driver_is_reported_across_calls(self):
+        """另一个驱动先写一轮 → 本服务的下一次调用必须报出停写（P9 检出）。
+
+        修复前（每次调用新建 Session）这里拿到的是 ``store_writable=True`` 且四条
+        轮次全部成功 —— 两条对话静默拼进同一条 turn 链。现在第一次撞上就停写，
+        并把 ``degrade_reason`` 报成 ``concurrent_driver``。
+        """
+        first = memory_assemble(self.db, "demo", "MCP-1")
+        self.assertTrue(first["store_writable"], "健康的第一次调用不该报停写")
+
+        # 竞争驱动：另开一条 Session（本服务之外的进程 / 本地 SDK）
+        rival_store = SqliteStore(self.db, store_id="demo")
+        rival = Session.open(store=rival_store)
+        try:
+            rival.send("LOCAL-1")
+        finally:
+            rival.close()
+
+        second = memory_assemble(self.db, "demo", "MCP-2")
+        self.assertFalse(second["store_writable"],
+                         "第二次驱动没有被发现：停写位没跨调用生效（P9 静默）")
+        self.assertEqual(second["degrade_reason"], "concurrent_driver",
+                         "停写的原因不是 P9：%r" % (second["degrade_reason"],))
+
+    def test_per_call_sessions_would_not_notice(self):
+        """分辨率控制：把长驻会话丢掉（= 改动前的行为）就**看不到**停写。
+
+        没有这条，"第二次调用报了停写"分不清是"复用生效"还是"检测本来就会报"。
+        """
+        memory_assemble(self.db, "demo", "MCP-1")
+        rival_store = SqliteStore(self.db, store_id="demo")
+        rival = Session.open(store=rival_store)
+        try:
+            rival.send("LOCAL-1")
+        finally:
+            rival.close()
+
+        close_all()                      # ← 制造"每次调用新建 Session"的旧形状
+        again = memory_assemble(self.db, "demo", "MCP-2")
+        self.assertTrue(again["store_writable"],
+                        "丢掉长驻会话之后竟然还报停写：上面那条的分辨率就没了")
+        self.assertNotEqual(again["degrade_reason"], "concurrent_driver")
+
+    def test_long_lived_sessions_detect_the_second_driver(self):
+        """对照：两个长驻 Session 交替 send，检出仍然有效（检测本身没坏）。"""
         from ctxlattice import MemoryStore
 
         store = MemoryStore(store_id="p9", session_id="a", top_text="把 C1 做完")
@@ -224,8 +287,7 @@ class TestP9KnownGap(_TempDb):
             left.close()
             right.close()
         self.assertTrue(any(degraded_seen),
-                        "两个长驻驱动交替写竟然一次都没标降级：检出真的坏了，"
-                        "那时上面那条『缺口』的结论就站不住了")
+                        "两个长驻驱动交替写竟然一次都没标降级：检测真的坏了")
 
 
 class TestMcpPackageDiscipline(unittest.TestCase):

@@ -49,28 +49,32 @@ class TestHandleAttrs(unittest.TestCase):
         self.backends.close()
 
     def test_attrs_written_inside_the_block_land_on_close(self):
-        """需求里那一行必须真的可用，且**两个后端读到同一份 attrs**。"""
+        """需求里那三行必须逐字可用，且**两个后端读到同一份 attrs**。"""
         observed = {}
         for name, factory in (("memory", self.backends.memory),
                               ("sqlite", self.backends.sqlite)):
             store = factory()
             store.open()
             rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
-            with rec.span("tool_call", name="x", attrs={"a": 1}) as handle:
-                handle.attrs["b"] = 2      # 块体里就地改（需求里的形状）
-                handle.attrs["a"] = 9      # 覆盖进入时给的那条
+            with rec.span("tool_call", name="memory.write", tokens_in=120) as s:
+                s.attrs["tool"] = "write_leaf"     # ← 需求原文里的这一行
+                s.attrs["n"] = 2                   # 覆盖进入时给的那条
             spans = store.read_spans("s1")
             self.assertEqual(len(spans), 1)
             observed[name] = spans[0].attrs
+            self.assertEqual(spans[0].attrs["tool"], "write_leaf",
+                             "%s：块内写的 attrs 没落库" % name)
+            self.assertEqual(spans[0].tokens_in, 120)
             self.assertEqual(rec.stats().dropped, 0,
                              "%s：收尾写回 attrs 不该失败" % name)
             # 镜像（to_json）也应当看到同一份 attrs：它和 Span 用的是同一个 dict。
-            self.assertIn('"b":2', rec.to_json(), "%s：镜像里的 attrs 没跟上" % name)
+            self.assertIn('"tool":"write_leaf"', rec.to_json(),
+                          "%s：镜像里的 attrs 没跟上" % name)
             store.close()
 
         self.assertEqual(observed["memory"], observed["sqlite"],
                          "两个后端读出的 attrs 不同：一定是某一侧收尾没写回 attrs 列")
-        self.assertEqual(observed["sqlite"], {"a": 9, "b": 2})
+        self.assertEqual(observed["sqlite"], {"tool": "write_leaf", "n": 2})
 
     def test_handle_span_reflects_the_closed_state(self):
         store = self.backends.memory()
@@ -112,6 +116,27 @@ class TestHandleAttrs(unittest.TestCase):
                              "改读出来的 attrs 改到了库里：读接口把内部状态漏出去了")
             store.close()
 
+    def test_two_handles_do_not_share_one_attrs_dict(self):
+        """两个 handle 的 ``attrs`` 必须是**两份** dict。
+
+        共享可变默认值（``attrs={}`` 之类）在这里会表现为"第 2 条 span 莫名带上了
+        第 1 条的属性"—— 而两棵树的形状、库里每一行的类型都仍然合法。
+        """
+        store = self.backends.memory()
+        store.open()
+        rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
+        with rec.span("tool_call", name="第一个") as first:
+            first.attrs["tool"] = "write_leaf"
+        with rec.span("tool_call", name="第二个") as second:
+            pass
+        self.assertIsNot(first.attrs, second.attrs, "两个 handle 共用了一份 attrs dict")
+        self.assertEqual(first.attrs, {"tool": "write_leaf"})
+        self.assertEqual(second.attrs, {}, "第 2 条 span 带上了第 1 条的属性")
+        spans = store.read_spans("s1")
+        self.assertEqual([span.attrs for span in spans],
+                         [{"tool": "write_leaf"}, {}])
+        store.close()
+
     def test_attrs_must_be_json_serialisable(self):
         """不可序列化的 attrs → 收尾时被拒（fail-open：丢一个事件，不抛）。"""
         store = self.backends.memory()
@@ -127,20 +152,29 @@ class TestHandleAttrs(unittest.TestCase):
 
 
 class TestRecorderClock(unittest.TestCase):
-    def test_clock_property_exposes_the_same_instance(self):
-        """``Recorder.clock`` 是**同一个**钟的只读视图（不是副本、不是新钟）。
+    def test_clock_property_returns_the_injected_clock_untouched(self):
+        """``Recorder.clock`` 是**同一个**注入实例，且整棵树写完后它的 tick 一分不动。
 
-        一步一环的调用方要靠它拿"和轨迹同源"的钟。给一个副本等于给它第二个钟：
-        两个钟各自走走，预算判定与轨迹时序就不再是同一件事，而两边看起来都对。
+        这是"加观测不改控制流"（A7）的时钟版：Recorder 推进的是**私有**逻辑钟
+        （种子取自注入钟），所以宿主钟的读数与"开了几个 span"无关。若哪天有人把
+        ``advance`` 挪回注入钟，一步里开三个 span 就会让时间预算少三格 ——
+        而两棵树、两份报告看起来都正常。
         """
         clock = LogicalClock()
         rec = Recorder(session_id="s1", clock=clock)
-        self.assertIs(rec.clock, clock)
+        self.assertIs(rec.clock, clock, "clock 属性必须是注入的那个实例，不是副本")
         with rec.span("turn", name="第 1 轮"):
-            pass
-        self.assertGreater(rec.clock.now_tick(), 0, "记录器推进的必须是这同一个钟")
-        # 只读：没有 advance 这个公开入口（推进权只在一个地方）
-        self.assertFalse(hasattr(type(rec), "advance"))
+            with rec.span("llm_call", name="planner"):
+                with rec.span("tool_call", name="read_file"):
+                    pass
+        self.assertEqual(clock.now_tick(), 0,
+                         "注入的钟被推进了：tick 数会随 span 数变化，时间预算就成了观测量的函数")
+        # 而 span 自己的时序仍然逐 1 递增（私有钟在走）
+        json_text = rec.to_json()
+        self.assertIn('"start_tick":0', json_text)
+        self.assertIn('"start_tick":2', json_text)
+        self.assertFalse(hasattr(type(rec), "advance"),
+                         "Recorder 不该对外暴露推进口：推进权只在内部那一个钟上")
 
 
 if __name__ == "__main__":
