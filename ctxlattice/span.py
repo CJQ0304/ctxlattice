@@ -26,15 +26,17 @@
 1. **span 数结构上不可能影响任何 tick 预算**（A7 的时钟版）：本层没有 ``advance``，
    所以"多开一个观测点"不会让任何"按 tick 计的预算"提前触顶。
 2. **tick 与 ``event.at_tick`` 同源**：两个字段都来自同一个 ``clock.now_tick()``。
-3. **时间分辨率 = 宿主钟的分辨率**：``SystemClock`` 是毫秒；``LogicalClock`` 若没人
-   推进，一棵树的 ``start_tick`` 全是同一个数 —— 那时**兄弟顺序由插入序 / rowid 承载**，
-   不是由 tick 承载。不要为了"时间线好看"去 advance 它，那正是伪造。
+3. **时间分辨率 = 宿主钟的分辨率**：墙钟按毫秒走；逻辑钟（``clock.py`` 里的那种）
+   若没人推进，一棵树的 ``start_tick`` 全是同一个数。那时**兄弟顺序由插入序 / rowid 承载**，
+   不是由 tick 承载 —— 所以每条 span 的进入序还写进了
+   ``attrs["ctxlattice.span_seq"]``（单调、确定），库里与 ``to_json`` 里都读得到。
+   不要为了"时间线好看"去 advance 宿主钟，那正是伪造。
 
 **可重放成立的前提**（缺一条，``to_json`` 就不是逐字节可复现的）：
 
 1. 同一调用序列（同样的嵌套顺序、同样的 ``kind`` / ``name`` / ``attrs``）；
-2. 宿主钟可复现：``LogicalClock`` / ``FrozenClock`` 的 ``now_tick()`` 是确定的；
-   ``SystemClock`` 是墙钟，"可重放"退化为"单调"（这与既有口径一致）；
+2. 宿主钟可复现：逻辑钟与冻结钟的 ``now_tick()`` 是确定的；
+   墙钟（``SystemClock``）不是，"可重放"退化为"单调"（这与既有口径一致）；
 3. ``id`` 是**派生量**（会话 + 父 + 种类 + 名称 + 起始 tick + 序号），不是
    ``uuid4()`` / 时间戳 / 内存地址；
 4. ``attrs`` 序列化时 ``sort_keys=True``（插入序不影响字节）；
@@ -372,11 +374,11 @@ class Recorder:
         """**注入的那个**钟（只读视图，同一实例）。
 
         一步一环的调用方要"和轨迹同源"的钟时会读它。本层**不推进**它：一棵树写完后
-        它的读数与构造时可能相同（``LogicalClock`` 没人推）也可能前进（``SystemClock``），
+        它的读数与构造时可能相同（逻辑钟没人推）也可能前进（墙钟自己走），
         但**与开了几个 span 无关**。
 
-        注意：想用 ``max_ticks`` 这类时间预算，这个钟必须**自己会走**。``SystemClock``
-        天然会走；``LogicalClock`` 要由调用方 ``advance``（本层不会替你推）。
+        注意：想用 ``max_ticks`` 这类时间预算，这个钟必须**自己会走**：墙钟天然会走，
+        逻辑钟要由调用方 ``advance``（本层不会替你推，也不复制它）。
         """
         return self._clock
 
@@ -426,6 +428,11 @@ class Recorder:
         # attrs 的那一份 dict 同时挂在 handle 与 Span 上：块体里改 handle.attrs
         # 就是改这条 span 的属性（收尾时整列写回），不需要第二处同步。
         attrs_dict = dict(attrs) if attrs is not None else {}
+        # ★ 进入序写进 attrs：宿主钟的分辨率可能是 0（逻辑钟没人推进时一棵树的
+        # tick 全相等），那时"谁先发芽"只能靠**序号**保住。它完全确定
+        # （同调用序列 → 同序号），所以不影响可重放；``setdefault`` 是让调用方
+        # 显式给的值优先 —— 覆盖它等于伪造树的顺序。
+        attrs_dict.setdefault("ctxlattice.span_seq", self._seq)
         handle._attrs = attrs_dict
         span = Span(
             id=derive_span_id(session_id=self._session_id, parent_id=parent_id,

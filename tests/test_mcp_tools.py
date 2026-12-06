@@ -223,8 +223,17 @@ class TestTraceQuery(_TempDb):
         missing = os.path.join(self.tmp, "不存在.db")
         result = trace_query(missing, "s-demo", "demo")
         self.assertEqual(result["spans"], [])
+        self.assertEqual(len(result["trace_id"]), 32)
         self.assertEqual(result["trace_id"], _derived_trace_id("s-demo"))
         self.assertFalse(os.path.exists(missing), "只读查询把库文件建出来了")
+
+        # ★ 同一个 session_id 的两条路径（库不存在 / 库在但该会话没有行）必须给出
+        # **逐字节相同**的 trace_id：它只依赖 session_id，与库里有什么无关。
+        memory_write(self.db, "demo", ["T 甲", "  P 乙", "    R 丙"])
+        existing = trace_query(self.db, "s-demo", "demo")
+        self.assertEqual(existing["spans"], [])
+        self.assertEqual(result["trace_id"], existing["trace_id"],
+                         "同一个会话的两条路径给出了两个不同的 trace_id")
 
 
 class TestP9AcrossCalls(_TempDb):
