@@ -85,7 +85,7 @@ session.close()
 ## 测试与自检
 
 ```bash
-python -m unittest discover -s tests          # 129 个用例
+python -m unittest discover -s tests          # 219 个用例
 python tools/check_doc.py                     # 文档自检：裸 § / 围栏平衡 / 公式命中可归类
 ```
 
@@ -105,6 +105,58 @@ python -m ctxlattice.bench -h                 # 全部开关
 
 口径与禁止声称的结论见 [`docs/design/MEASUREMENT-SPEC.md`](docs/design/MEASUREMENT-SPEC.md)。
 实测结果见 [`bench/results/`](bench/results/)。
+
+## 轨迹层与工具循环
+
+除装配之外，SDK 还能把一次会话的**轨迹**记成 `span` 表（schema 的第 12 张表）：一行
+一个节点（轮 / LLM 调用 / 工具调用 / 压缩），嵌套由 `parent_id` 表达，时间是**逻辑 tick**
+不是墙钟。它**只写不判** —— 不进 `rev`、不进装配、不进 plan 的有效性判定；写失败只让
+`Recorder.stats().dropped` +1，对话照常。
+
+```python
+from ctxlattice import (AgentLoop, Budget, LogicalClock, MemoryStore, Policy, Recorder,
+                        Session, SystemClock)
+
+_calls = {"n": 0}
+
+def call_model(payload):
+    """占位：换成你自己的 provider 调用。第一次要求调工具，第二次给最终答案。"""
+    _calls["n"] += 1
+    if _calls["n"] == 1:
+        return {"text": "先看一眼实现",
+                "tool_calls": [{"name": "read_file", "args": "render.py"}]}
+    return "已定位到 _fmt_item()，缩进改成 4 格。"
+
+def read_file(path):
+    """占位工具：真实场景里换成读文件 / 查库 / 调 API。"""
+    return "def _fmt_item(leaf, indent=2):"
+
+store = MemoryStore(store_id="demo", session_id="s1", top_text="把 C1 做完")
+session = Session.open(store=store, policy=Policy())
+rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
+
+loop = AgentLoop(session=session, llm=call_model, tools={"read_file": read_file},
+                 budget=Budget(max_steps=4, max_ticks=60_000, max_tokens=8000),
+                 recorder=rec, clock=SystemClock())   # 60s 墙钟只是防跑飞
+result = loop.run("把 render 的缩进改一下")      # stop_reason ∈ final / budget_exhausted / error
+session.close()
+```
+
+三重预算（步数 / 逻辑时间 / token）各自独立判定；工具结果作为**下一步的 U 段**回灌，
+行首固定 `[tool:<name>]`（U 段只能承载 user 消息，所以 tool 的 role 语义在这里让位给
+"每步一轮"）。**开不开轨迹不改变任何一个判定**：`Recorder` 只**读**宿主钟、一次都不
+推进（A7 的时钟版），所以 span 数结构上不可能让 tick 预算提前触顶。
+
+时间预算（`max_ticks`）因此只在你给的钟**会自己走**时才有意义：`SystemClock` 天然会走
+（上面就是毫秒级墙钟预算）；`LogicalClock` 要你自己 `advance` —— 没人推进它就恒为同一个
+tick，那项预算不会触发（步数与 token 预算照常）。`Recorder.clock` 只是把注入的钟原样
+交还，不是"替你走"的钟。
+
+要把它挂到 MCP 上：`pip install "ctxlattice[mcp]"` 之后
+`python -m mcp_server --db session.db --store demo`，三个 tool（写记忆 / 装配一轮 /
+读轨迹）。服务内按 `(库, store)` 复用长驻会话，所以 P9 的停写位跨调用有效；但部署上
+仍应让**这个服务是该 store 的唯一写者**（本地 SDK 换一个 `store_id`）。MCP 是可选额外包，
+**核心包仍然零第三方依赖**。
 
 ## 文档
 

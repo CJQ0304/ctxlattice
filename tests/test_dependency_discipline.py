@@ -193,7 +193,8 @@ class TestDependencyDiscipline(unittest.TestCase):
         # 当初漏网的原因。凡是"会让 F 变成现场可算"的模块，一律按名字禁。
         forbidden = ("sqlite3", "os", "time", "random", "subprocess", "datetime",
                      ".store", ".store_sqlite", ".clock", ".session", ".freeze",
-                     ".compaction", ".relevance", ".degrade", ".events", ".arms")
+                     ".compaction", ".relevance", ".degrade", ".events", ".arms",
+                     ".span", ".loop")
         found = modules_imported(os.path.join(PKG, "assembler.py"))
         violations = sorted(name for name in found
                             if name in forbidden or any(name.startswith(f) for f in (".store",)))
@@ -211,6 +212,7 @@ class TestDependencyDiscipline(unittest.TestCase):
         closure = import_closure("assembler")
         banned = (".freeze", ".store", ".store_sqlite", ".clock", ".session",
                   ".compaction", ".relevance", ".degrade", ".events", ".arms",
+                  ".span", ".loop",
                   "sqlite3", "os", "time", "random", "subprocess", "datetime")
         hit = sorted(name for name in closure
                      if name in banned or any(name.startswith(b) for b in (".store",)))
@@ -244,6 +246,74 @@ class TestDependencyDiscipline(unittest.TestCase):
                      if any(name.startswith(".bench") or name == "bench"
                             for name in modules_imported(p))]
         self.assertEqual(offenders, [], "包内任何模块都不得 import bench：%s" % offenders)
+
+    # -- 轨迹层（span）的依赖纪律 -----------------------------------------
+    def test_assembler_has_zero_reference_to_span(self):
+        """``assembler`` 对 ``span`` **零引用**，连类型标注也不许有。
+
+        轨迹是审计（A7）。装配侧一旦能看见 ``Span``，"顺手把这一轮的 span 塞进
+        装配输入"就只有一行之遥，而它的代价是 payload 字节随轨迹写成功与否变化 ——
+        两条 lane 从此不可比，且不报错。所以禁的是**引用**，不是"调用"：
+        看不见的东西，比"保证不调用"更难被破坏（与 ``freeze`` 同一条判据）。
+        """
+        raw = modules_imported(os.path.join(PKG, "assembler.py"), runtime_only=False)
+        self.assertNotIn(".span", raw,
+                         "assembler 对 span 必须零引用（含类型标注）：轨迹不得进入装配")
+
+    def test_session_has_zero_reference_to_span(self):
+        """``session`` 也不许引用 ``span``：fail-open 的归属必须在 Recorder 自己身上。
+
+        若 ``Session.send()`` 里出现 ``from .span import Recorder``，那"记录失败不阻断
+        对话"就会被写成 ``send`` 的一个兜底分支 —— 而 ``send`` 里每一处异常处理都在
+        改变降级语义（F1/F3/F12/F16 的处置各不相同）。轨迹该自己吞掉自己的失败。
+        """
+        raw = modules_imported(os.path.join(PKG, "session.py"), runtime_only=False)
+        self.assertNotIn(".span", raw,
+                         "session 对 span 必须零引用：轨迹的 fail-open 在 Recorder 内部，"
+                         "不是在 send() 的兜底里")
+
+    def test_span_imports_no_control_flow_or_wall_clock(self):
+        """``span.py`` 的 import 必须落在许可集合内（**白名单式**，不是黑名单）。
+
+        一旦它能取墙钟 / 随机数 / 内存地址，"同一调用序列 → 同一轨迹"这条前提就只剩
+        注释；一旦它能 import ``session`` / ``assembler``，轨迹层就有了回写控制流的
+        入口。所以判据是"允许什么"，不是"禁止什么"：新加一个 import 必须有人来改
+        这份清单，而不是"看着不像控制流"就放行。
+        """
+        allowed = {"__future__", "hashlib", "json", "dataclasses", "typing",
+                   ".model", ".store", ".clock", ".errors"}
+        forbidden = {".assembler", ".session", ".compaction", ".degrade",
+                     ".attribution", ".loop",
+                     "time", "datetime", "os", "random", "uuid"}
+        found = modules_imported(os.path.join(PKG, "span.py"), runtime_only=True)
+        self.assertEqual(sorted(found - allowed), [],
+                         "span.py 出现了许可集合外的 import：%s" % sorted(found - allowed))
+        self.assertEqual(sorted(found & forbidden), [],
+                         "span.py 碰到了控制流 / 墙钟模块：%s" % sorted(found & forbidden))
+
+    def test_only_allowed_modules_import_span(self):
+        """只有 ``span.py`` 自己、``__init__.py`` 与 bench 子包可以 import ``span``。
+
+        **白名单而不是黑名单**：新模块默认**不能** import 轨迹层。黑名单要人记得加
+        名字（这次是 assembler / session，下次是 compaction / arms），而漏掉的后果
+        是"轨迹悄悄进了一条新 lane"，没有任何断言会红。
+        """
+        allowed = {"span.py", "__init__.py"}
+        importers: list[str] = []
+        offenders: list[str] = []
+        for path in package_files(include_bench=True):
+            if ".span" not in modules_imported(path):
+                continue
+            relative = os.path.relpath(path, PKG).replace("\\", "/")
+            importers.append(relative)
+            if relative in allowed or relative.startswith("bench/"):
+                continue
+            offenders.append(relative)
+        self.assertEqual(offenders, [],
+                         "这些模块 import 了 span（默认禁止，需先登记理由）：%s" % offenders)
+        # 正向控制：白名单里至少有一个真的 import 了 span，否则这条用例是空跑。
+        self.assertIn("__init__.py", importers,
+                      "扫描面里没有任何模块 import span：这条用例在空扫描下也会绿")
 
 
 if __name__ == "__main__":

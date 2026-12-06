@@ -19,19 +19,25 @@
 | P8 | ``plans`` 存 ``frozen_text``，按 generation 追加，取最大 generation，读时校验 sha16 | ``_Committed.plans`` 是全量 tuple；``snapshot()`` 取 generation 最大者并校验 |
 | P9 | 同一 session 的装配只能单进程驱动 | 本层不阻止（拦不住），由 ``Session`` 的 docstring 与契约声明 |
 
-端口上的两处**内部扩展**（Q1 允许「不要改签名，可加内部方法」）：
+端口上的三处**内部扩展**（Q1 允许「不要改签名，可加内部方法」）：
 
 * ``put_measure()`` —— ``measure`` 表（STORE-SCHEMA 第 11 表）是 bench 的测点，
   ``put_turn(turn)`` 的签名里没有测量数据。它是**加**的方法，不改任何既有签名。
 * ``atom_dir`` / ``base_dir`` —— ``E`` 节点的内嵌副本目录与 ``src`` 相对路径
   的基准目录。缺省为 None 时，``embed=True`` 与相对 ``src`` 会**明确报错/报缺失**
   而不是猜一个当前工作目录（猜 cwd 会让同一份库在两台机器上 fetch 到不同内容）。
+* ``put_span()`` / ``close_span()`` / ``read_spans()`` —— ``span`` 表（第 12 表）
+  的读写，同样是**加**的方法：一条既有签名都没动。这三个是**旁路扩展**：
+  只写不判（A7），不进 ``rev``、不进 ``body_key`` / ``body_hash``、不进
+  ``snapshot()``、不进 plan 的有效性判定。它们的存在不改变任何既有方法的
+  行为 —— 两个后端在这件事上必须逐点一致（见 ``check_span_row`` 的对齐说明）。
 
 依赖：``model`` / ``policy`` / ``text`` / ``attribution`` / ``errors`` / ``clock``。
 """
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Iterator, Mapping, Protocol, Sequence, runtime_checkable
@@ -44,6 +50,9 @@ from .model import (
     CompactionEvent,
     DegradationRecord,
     MergeStat,
+    SPAN_KINDS,
+    SPAN_STATUSES,
+    Span,
     StoreSnapshot,
     SystemPrompt,
     Topic,
@@ -92,6 +101,41 @@ class StoreTxn(Protocol):
 
     def put_measure(self, measure: "Measure") -> None: ...
 
+    def put_span(self, span: Span) -> None:
+        """在 ``span`` 开始时落一行（``status='unclosed'``、``end_tick`` 为 NULL）。
+
+        **只在 ``id`` 上幂等**：同一个 span 被重复投递不携带任何新信息。
+        不得用 ``INSERT OR REPLACE``（它把已收尾的行打回未收尾，等于抹掉结论），
+        也不得让本方法兼作收尾（一个方法一种语义）。
+
+        未知 ``kind`` / 超长 ``name`` 这类**字段写坏**必须抛 ``StoreCorruptError``，
+        不许"什么都没发生" —— 那正是 ``INSERT OR IGNORE`` 的失效形状。
+        """
+        ...
+
+    def close_span(
+        self,
+        span_id: str,
+        *,
+        end_tick: int,
+        status: str,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+        cost_micros: int | None = None,
+        attrs: Mapping[str, object] | None = None,
+    ) -> int:
+        """收尾一个 span，返回 ``rowcount``（**无条件** ``WHERE id = ?``）。
+
+        ``rowcount == 0`` 表示这个 id 不在表里（从未写入 / 已被会话级 CASCADE 带走）：
+        契约是**不补插、不抛**，由调用方记账。加 ``AND status = 'unclosed'`` 会让
+        「重复收尾」与「行不存在」都返回 0，调用方再也分不清。
+
+        ``status='unclosed'`` → ``ValueError``（写完等于没写，且**不得**静默改写成
+        ``timeout``）。``attrs=None`` = 不动该列；给 Mapping = 整列替换（不做合并：
+        合并要先读后写，在并发收尾下就是丢更新）。
+        """
+        ...
+
     def commit(self) -> None: ...
 
     def rollback(self) -> None: ...
@@ -117,6 +161,17 @@ class StorePort(Protocol):
         self, lo: int, hi: int
     ) -> tuple[tuple[Turn, ...], Mapping[tuple[int, int], str]]: ...
 
+    def read_spans(self, session_id: str) -> tuple[Span, ...]:
+        """一次取**整会话**的轨迹树（``ORDER BY start_tick, rowid``）。
+
+        不提供 ``read_span(id)``：树必须一次全读，否则"取子树"退化成一堆查询，
+        而且分两次读就跨了快照。
+
+        **这是旁路读，不计入装配读计数**（``bump_store_reads`` 数的是"一次会话
+        读了多少次库才能装配出 payload"，轨迹与装配无关，A7）。
+        """
+        ...
+
     def begin(self, *, write: bool = False) -> StoreTxn: ...
 
 
@@ -137,6 +192,11 @@ class _Committed:
     turns: tuple[tuple[int, Turn], ...]      # 已按 turn_no 升序；P3 断言依赖这一点
     events: tuple[object, ...]
     measures: tuple[object, ...]
+    #: 轨迹树，**按插入序**（= DFS 进入序）。它是 ``read_spans`` 的排序里的
+    #: 「插入序号」，用来代替 SQLite 侧的 ``rowid``（同一 tick 内谁先发芽）。
+    #: ⚠️ 它**不参与** ``body_key`` / ``body_hash`` / ``rev`` 的任何运算（A7）：
+    #: 那三个的入参一个字都没变，span 是纯旁路。
+    spans: tuple[Span, ...]
 
 
 class MemoryStore:
@@ -179,6 +239,7 @@ class MemoryStore:
             turns=(),
             events=(),
             measures=(),
+            spans=(),
         )
 
     # -- 生命周期 ---------------------------------------------------------
@@ -262,6 +323,25 @@ class MemoryStore:
         """闭区间取轮次，有洞即 ``StoreCorruptError``。委托给组合入口，只留一条读路径。"""
         return self.read_turns_with_hashes(lo, hi)[0]
 
+    def read_spans(self, session_id: str) -> tuple[Span, ...]:
+        """整会话的轨迹树，按 ``(start_tick, 插入序号)`` 排序 —— 与 SQLite 侧同序。
+
+        排序口径必须与 SQLite 侧逐字对齐（``ORDER BY start_tick, rowid``）：
+        内存版用"插入序号"代替 ``rowid``（同一 tick 内谁先发芽的唯一载体）。
+        不用 ``id`` 排序：``id`` 是哈希，字典序不等于树序，同一条轨迹两次读出来
+        的顺序都可能不同 —— 而报告要逐字节可复现。
+        """
+        if not isinstance(session_id, str) or not session_id:
+            raise StoreError(
+                "read_spans 的 session_id 必须是非空字符串，实测 %r" % (session_id,))
+        if session_id != self.session_id:
+            # 本实例就是一条 session（见 __init__）：别的 session 在这里没有行，
+            # 与 SQLite 侧 `WHERE session_id = ?` 命中 0 行同义 —— 是空结果，不是错误。
+            return ()
+        ordered = _spans_in_read_order(self._state.spans)
+        check_spans_on_read(ordered)
+        return ordered
+
     # -- 写 ---------------------------------------------------------------
     def begin(self, *, write: bool = False) -> "_MemoryTxn":
         return _MemoryTxn(self, write=write)
@@ -326,6 +406,107 @@ def _describe_range(numbers: Sequence[int]) -> str:
         numbers[0], numbers[-1], ("，断裂 " + " / ".join(gaps)) if gaps else "")
 
 
+# ---------------------------------------------------------------------------
+# span（第 12 表）：只写不判，两侧行为必须逐点一致
+# ---------------------------------------------------------------------------
+def span_attrs_json(attrs: Mapping[str, object]) -> str:
+    """``attrs`` → ``attrs_json``：键排序、无空格、不转义非 ASCII。
+
+    两个后端共用同一个序列化器，否则同一份 attrs 在内存版与 SQLite 版会写出
+    不同字节，而"看着都对"。它不参与任何哈希，所以形态不影响确定性。
+    """
+    if not isinstance(attrs, Mapping):
+        raise StoreCorruptError(
+            "span.attrs 必须是映射（DDL 的 CHECK 只保证『是个 JSON 对象』，"
+            "而 %s 序列化出来不是对象）" % type(attrs).__name__)
+    try:
+        return json.dumps(dict(attrs), sort_keys=True, ensure_ascii=False,
+                          separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise StoreError(
+            "span.attrs 无法序列化成 JSON 对象：%s: %s"
+            % (type(exc).__name__, exc)) from exc
+
+
+def _is_hex16(value: object) -> bool:
+    return (isinstance(value, str) and len(value) == 16
+            and all(c in "0123456789abcdef" for c in value))
+
+
+def check_span_row(span: Span) -> None:
+    """内存版的写侧校验：**逐条照抄** STORE-SCHEMA 第 12 表的 ``CHECK``。
+
+    为什么内存版要自己查：它没有真 CHECK、没有真外键，"库替你挡"的那些一条都
+    不会发生。而两侧行为必须一致 —— 内存版少一条校验，SQLite 版就多一条只在
+    生产才触发的路径（或者更糟：一边静默丢轨迹、另一边报错）。
+
+    异常类型选 ``StoreCorruptError``：它恰好是 ``map_error`` 把 ``IntegrityError``
+    译成的那个。同一份坏数据在两种实现下必须给同一个异常。
+    """
+    if not _is_hex16(span.id):
+        raise StoreCorruptError(
+            "span.id 必须是 16 位小写十六进制，实测 %r" % (span.id,))
+    if span.kind not in SPAN_KINDS:
+        raise StoreCorruptError(
+            "span.kind 不在白名单内：%r（允许 %s）。白名单的唯一真相是 DDL 的 CHECK，"
+            "拼错的种类必须当场拒绝，而不是静默不入库" % (span.kind, list(SPAN_KINDS)))
+    if span.status not in SPAN_STATUSES:
+        raise StoreCorruptError(
+            "span.status 不在白名单内：%r（允许 %s）"
+            % (span.status, list(SPAN_STATUSES)))
+    if not isinstance(span.name, str) or not 1 <= len(span.name) <= 64:
+        raise StoreCorruptError(
+            "span.name 长度必须在 1..64，实测 %r" % (span.name,))
+    if int(span.start_tick) < 0:
+        raise StoreCorruptError("span.start_tick 必须 ≥ 0，实测 %d" % span.start_tick)
+    if span.end_tick is not None and int(span.end_tick) < int(span.start_tick):
+        raise StoreCorruptError(
+            "span.end_tick (%d) 小于 start_tick (%d)：时间倒流"
+            % (span.end_tick, span.start_tick))
+    for field_name in ("tokens_in", "tokens_out", "cost_micros"):
+        value = getattr(span, field_name)
+        if value is not None and int(value) < 0:
+            raise StoreCorruptError(
+                "span.%s 必须 ≥ 0，实测 %r" % (field_name, value))
+    span_attrs_json(span.attrs)          # 只校验可序列化，结果丢弃
+
+
+def _spans_in_read_order(spans: Sequence[Span]) -> tuple[Span, ...]:
+    """``ORDER BY start_tick, rowid`` 的内存等价物：``start_tick`` + 插入序号。
+
+    不用 ``id`` 兜底同一 tick：``id`` 是哈希，字典序等于随机序。
+
+    返回的每一条都带**一份 attrs 副本**：调用方拿到之后改它不该改到已提交状态。
+    SQLite 侧天然如此（每次读都从 JSON 重建），内存版要自己做到 ——「读出来的东西
+    能不能反向改库」是两个后端最容易分叉的地方之一。
+    """
+    ordered = sorted(enumerate(spans), key=lambda pair: (pair[1].start_tick, pair[0]))
+    return tuple(replace(span, attrs=dict(span.attrs)) for _seq, span in ordered)
+
+
+def check_spans_on_read(spans: Sequence[Span]) -> None:
+    """读侧校验（写进去的不一定还合法）：违反一律 ``StoreCorruptError``，不修不夹紧。
+
+    与 P3 同一种取舍：坏数据能写进去、到读的时候才炸。代价是"炸得晚"，
+    换来的是不制造第二份真相。
+    """
+    ids = {span.id for span in spans}
+    for span in spans:
+        if not isinstance(span.attrs, Mapping):
+            raise StoreCorruptError(
+                "span %s 的 attrs 不是映射：库里 attrs_json 被外部改成了非对象"
+                % span.id)
+        if span.end_tick is not None and int(span.end_tick) < int(span.start_tick):
+            raise StoreCorruptError(
+                "span %s 的 end_tick (%d) 小于 start_tick (%d)：库里时间倒流"
+                % (span.id, span.end_tick, span.start_tick))
+        if span.parent_id is not None and span.parent_id not in ids:
+            raise StoreCorruptError(
+                "span %s 的 parent_id=%r 不在本次结果集内。跨会话的父子是损坏，"
+                "不是『父在别的会话』：外键只保证存在，不保证同会话"
+                % (span.id, span.parent_id))
+
+
 class _MemoryTxn:
     """内存事务：改副本，``commit()`` 一次性换引用（P1 + P2）。"""
 
@@ -343,6 +524,8 @@ class _MemoryTxn:
         self._turns: dict[int, Turn] = dict(base.turns)
         self._events = list(base.events)
         self._measures: list[Measure] = list(base.measures)
+        #: 轨迹树：列表即插入序（读侧要靠它代替 SQLite 的 rowid）。
+        self._spans: list[Span] = list(base.spans)
         self._alloc = store._allocator()
         self._finished = False
 
@@ -483,6 +666,91 @@ class _MemoryTxn:
                 return
         self._measures.append(measure)
 
+    # -- span（旁路：不碰 rev / body_key / events）-------------------------
+    def put_span(self, span: Span) -> None:
+        """落一行 span（``status='unclosed'``）。**只在 id 上幂等**。
+
+        "重放"的语义是**忽略且不覆盖**：``self._spans[i] = span`` 会把已收尾的行
+        打回未收尾，正是 ``INSERT OR REPLACE`` 的内存版 —— 结论被抹掉，且不报错。
+        """
+        self._require_write("put_span")
+        if not isinstance(span, Span):
+            raise StoreError(
+                "put_span 只接受 Span，收到 %s" % type(span).__name__)
+        check_span_row(span)
+        if span.session_id != self._store.session_id:
+            raise StoreCorruptError(
+                "span.session_id=%r 与本库的 session_id=%r 不一致：span 挂在 session "
+                "下面（外键），写错会话的行在 SQLite 侧会以 IntegrityError 出现 —— "
+                "两侧必须给同一个异常"
+                % (span.session_id, self._store.session_id))
+        if span.parent_id is not None:
+            parent = next((s for s in self._spans if s.id == span.parent_id), None)
+            if parent is None:
+                raise StoreCorruptError(
+                    "span %s 的 parent_id=%r 不存在：父必须先于子落库（SQLite 侧的"
+                    "外键是即时约束），否则这棵树读回来会有孤儿"
+                    % (span.id, span.parent_id))
+            if parent.session_id != span.session_id:
+                raise StoreCorruptError(
+                    "span %s 的父 %s 属于另一个会话（%r ≠ %r）：跨会话父子外键拦不住，"
+                    "两侧都显式查这一条"
+                    % (span.id, parent.id, parent.session_id, span.session_id))
+        if any(existing.id == span.id for existing in self._spans):
+            return                       # 重放：忽略，不覆盖
+        # ★ 存**副本**，不是调用方手里那个 dict。Recorder 的 handle 与这条 Span
+        # 共用同一份 attrs，块体里还在改它 —— 直接存引用会让"库里有什么"随调用方
+        # 的后续写入变化，而 SQLite 侧在进入时就已经序列化成 JSON 定格了。两侧必须
+        # 同行为：跨后端不一致时，bench 的数字不可比，而差异不会以任何形式报错。
+        self._spans.append(replace(span, attrs=dict(span.attrs)))
+
+    def close_span(
+        self,
+        span_id: str,
+        *,
+        end_tick: int,
+        status: str,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+        cost_micros: int | None = None,
+        attrs: Mapping[str, object] | None = None,
+    ) -> int:
+        """收尾，返回 ``rowcount``（0 = 这个 id 不在表里，不补插、不抛）。"""
+        self._require_write("close_span")
+        if status == "unclosed":
+            raise ValueError(
+                "close_span 不接受 status='unclosed'（写完等于没写）。"
+                "『没有结论』只能由『从未收尾』产生，不得在收尾时伪造")
+        for index, span in enumerate(self._spans):
+            if span.id != span_id:
+                continue
+            if status not in SPAN_STATUSES:
+                # DDL 的 CHECK 作用在 UPDATE 后的行上，所以 SQLite 侧同样会拒；
+                # 内存版要自己拒，否则同一份坏数据在两边给出相反结果。
+                raise StoreCorruptError(
+                    "span.status 不在白名单内：%r（允许 %s）"
+                    % (status, list(SPAN_STATUSES)))
+            if int(end_tick) < int(span.start_tick):
+                raise StoreCorruptError(
+                    "span %s 的 end_tick (%d) 小于 start_tick (%d)：时间倒流"
+                    % (span_id, end_tick, span.start_tick))
+            if attrs is not None:
+                span_attrs_json(attrs)   # 与 SQLite 侧同一个序列化器：不可序列化即拒
+            # 无条件收尾：不加 `and status == 'unclosed'`。加了之后「重复收尾」与
+            # 「行不存在」都返回 0，调用方再也分不清（两者处置完全不同）。
+            self._spans[index] = replace(
+                span,
+                end_tick=int(end_tick),
+                status=status,
+                tokens_in=span.tokens_in if tokens_in is None else int(tokens_in),
+                tokens_out=span.tokens_out if tokens_out is None else int(tokens_out),
+                cost_micros=(span.cost_micros if cost_micros is None
+                             else int(cost_micros)),
+                attrs=span.attrs if attrs is None else dict(attrs),
+            )
+            return 1
+        return 0
+
     # -- 提交 / 回滚 ------------------------------------------------------
     def commit(self) -> None:
         if self._finished:
@@ -508,6 +776,7 @@ class _MemoryTxn:
             turns=turns,
             events=tuple(self._events),
             measures=tuple(self._measures),
+            spans=tuple(self._spans),
         )
         self._store._absorb_allocator(self._alloc)
         self._finished = True
@@ -568,7 +837,10 @@ __all__ = [
     "MemoryStore",
     "StorePort",
     "StoreTxn",
+    "check_span_row",
+    "check_spans_on_read",
     "iter_turn_indexes",
+    "span_attrs_json",
     "turn_content_hash",
     "write_atom",
 ]
