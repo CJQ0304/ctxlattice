@@ -42,9 +42,17 @@ def build_server(db_path: str, store_id: str = "default"):
     三个 tool 的**描述**是接口的一部分，尤其是 ``memory_assemble`` 那一句
     "会产生一轮、有副作用"：模型按描述决定要不要重试，描述漏了它就会把
     transcript 刷长。
-    同一 ``session_id`` 只允许一个驱动（P9）：MCP 长驻进程与本地 SDK 驱动同时
-    写同一条会话，会被会话层的 ``_check_foreign_driver`` 判定为并发驱动，
-    该进程此后**永久停写** —— 这是刻意的，不是 bug。
+
+    ⚠️ **P9 在这个形状下的检出窗口不存在**（这是已知缺口，不是 bug）。会话层的
+    ``_check_foreign_driver`` 靠"同一条 Session 里两次观察"成立，而本服务的
+    每个 tool 调用都新建一个 ``Session``，``_writes_halted`` 随它一起销毁。于是两个
+    驱动（MCP + 本地 SDK）交替写同一条会话时，两条对话会**静默地混进同一条 turn
+    链**，一次 ``concurrent_driver`` 都不会出现；库里每一行都合法、payload 也照常
+    产出。`tests/test_mcp_tools.py` 用两条用例钉住了这件事（会混、且无信号）以及
+    "长驻 Session 的形状仍然检得出来"。
+
+    => **这个服务必须是该 store 的唯一写者。** 本地 SDK 请换一个 ``store_id``
+    （会话 id 由它派生：``s-<store_id>``），不要指向同一个库里的同一个 store。
     """
     FastMCP = _import_fastmcp()
     server = FastMCP("ctxlattice")
@@ -75,8 +83,7 @@ def build_server(db_path: str, store_id: str = "default"):
         spans 是 OTLP 形状的节点列表，按 (start_tick, 发芽次序) 排序；
         kind ∈ {turn, llm_call, tool_call, compaction}，status=unclosed 表示
         "开始了但没有结论"（进程在 span 内被杀），它是正确的记录，不是超时。
-        同一 session_id 只允许一个驱动：长驻的 MCP 进程与本地 SDK 并存会被判成
-        并发驱动，那一侧会永久停写。
+        不会产生轮次或 span；首次打开一个新库时会补必需的种子行。
         """
         return _trace_query(db_path, session_id, store_id)
 

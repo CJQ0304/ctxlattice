@@ -189,20 +189,31 @@ class RecorderStats:
 # 上下文管理器
 # ---------------------------------------------------------------------------
 class SpanHandle:
-    """``Recorder.span()`` 的返回值：只负责**收尾**，开张在 ``span()`` 里已经发生。
+    """``Recorder.span()`` 的返回值：**开张后**能改的三样东西都在这里，收尾由它负责。
 
     为什么开张不在 ``__enter__``：``parent_id`` 由 Recorder 的内部栈决定，而栈要
     在"进入"这一刻定下来才有树的形状。把开张放在 ``span()`` 里让整件事只有一个
     时刻（调用即进入），"孤儿子"因此在 API 层不可表达。
+
+    可改的三样（都只影响**这一条** span，收尾时一次写回）：
+
+    * ``attrs`` —— 直接改这个 dict（``with rec.span(...) as s: s.attrs["k"] = 1``）；
+    * ``set_status(status)`` —— 结论（``ok`` / ``error`` / ``policy_denied`` …）；
+    * ``span`` / ``id`` —— 只读视图，给调用方记账用。
     """
 
-    __slots__ = ("_closed", "_landed", "_recorder", "_span", "_status")
+    __slots__ = ("_attrs", "_closed", "_landed", "_recorder", "_span", "_status")
 
     def __init__(self, recorder: "Recorder") -> None:
         self._recorder = recorder
         self._span: Span | None = None
         self._status: str | None = None
         self._closed = False
+        #: 这条 span 的 attrs，**同一份 dict 也挂在 ``Span.attrs`` 上**。所以块体里
+        #: 就地改它能同时被三处看到：``to_json()``（镜像）、收尾时写回库的那一列、
+        #: 以及 ``handle.span.attrs``。进入彻底失败时它仍然是个可写的 dict（块体
+        #: 必须照常执行），但**不会被持久化** —— 那一条 span 根本没落库。
+        self._attrs: dict[str, object] = {}
         #: 进入时那一行**有没有真的落地**。没有的话收尾时库里没有行可改，
         #: 于是不再记一次"丢失"—— 一次进入失败只该被计数一次（否则 dropped
         #: 会把同一个故障数两遍，"落地率"这个指标就没法读了）。
@@ -211,12 +222,23 @@ class SpanHandle:
     # -- 读 ---------------------------------------------------------------
     @property
     def span(self) -> Span | None:
-        """进入时定下的那份 ``Span``（``status='unclosed'``、``end_tick=None``）。"""
+        """``span`` 本身。收尾之后它就是**已收尾**的那一份（``end_tick``/``status`` 齐）。"""
         return self._span
 
     @property
     def id(self) -> str | None:
         return None if self._span is None else self._span.id
+
+    @property
+    def attrs(self) -> dict[str, object]:
+        """这条 span 的开放属性集，**可变**：``s.attrs["exit_code"] = 1``。
+
+        为什么是就地可变而不是 ``set_attr()``：属性是开放集（工具名 / 命令 / 退出码 /
+        哪条预算触顶…），调用方在块体里往往一次要知道好几条，而一个 dict 比五个
+        setter 更难写错。代价是它**不是不可变对象** —— 所以它只在收尾时整列写回一次，
+        中途不产生任何写事务。
+        """
+        return self._attrs
 
     # -- 显式收尾状态 -----------------------------------------------------
     def set_status(self, status: str) -> "SpanHandle":
@@ -329,6 +351,19 @@ class Recorder:
             self._note_dropped(exc)
         return handle
 
+    # -- 供外部读的：这个记录器用的钟 --------------------------------
+    @property
+    def clock(self) -> ClockPort:
+        """本记录器用的时钟。**只读**：推进权只在这一个记录器手里（见模块头）。
+
+        为什么要有这个属性：一步一环的调用方（``AgentLoop``）需要"和轨迹同源"
+        的那个钟来判时间预算，而它拿到的只有一个 recorder。没有这个属性，那边就
+        只能显式再传一个钟 —— 两份钟一错位，「同一调用序列 → 同一预算判定」立刻
+        失效，而且两边看起来都对。它只暴露**读**，不暴露 ``advance``：多一个推进者
+        就等于多一条"谁先动"的不确定性。
+        """
+        return self._clock
+
     # -- 出口 1：我试图记录的那棵树 ---------------------------------------
     def to_json(self, session_id: str | None = None) -> str:
         """整棵树的 JSON（``{"trace_id": <32hex>, "spans": [...]}``）。
@@ -373,6 +408,10 @@ class Recorder:
         parent_id = self._stack[-1].id if self._stack else None
         start_tick = int(self._clock.now_tick())
         self._advance_clock()
+        # attrs 的那一份 dict 同时挂在 handle 与 Span 上：块体里改 handle.attrs
+        # 就是改这条 span 的属性（收尾时整列写回），不需要第二处同步。
+        attrs_dict = dict(attrs) if attrs is not None else {}
+        handle._attrs = attrs_dict
         span = Span(
             id=derive_span_id(session_id=self._session_id, parent_id=parent_id,
                               kind=kind, name=name, start_tick=start_tick,
@@ -386,7 +425,7 @@ class Recorder:
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             cost_micros=cost_micros,
-            attrs=dict(attrs) if attrs is not None else {},
+            attrs=attrs_dict,
         )
         # 序号在**派生之后**才 +1：写失败也要前进，否则"下一次同类 span"会拿到
         # 同一个 id，而 put_span 在 id 上幂等 —— 库里会静默少一条。
@@ -433,8 +472,13 @@ class Recorder:
                 self._written += 1
             else:
                 with self._store.begin(write=True) as txn:
+                    # attrs 整列写回：块体里可能改过 ``handle.attrs``，而
+                    # ``close_span(attrs=...)`` 的契约就是**整列替换**（不做合并 ——
+                    # 合并要先读后写，在并发收尾下就是丢更新）。不传的话只有
+                    # MemoryStore 会"看起来"生效（它存的是同一个 dict），SQLite 侧
+                    # 仍是进入时那一版 —— 两个后端就此分叉，且不报错。
                     rowcount = txn.close_span(closed.id, end_tick=end_tick,
-                                              status=status)
+                                              status=status, attrs=closed.attrs)
                     txn.commit()
                 if rowcount == 0:
                     # 行曾经落地但现在不在表里（会话级 CASCADE / 外部删除）：
@@ -448,6 +492,9 @@ class Recorder:
         finally:
             # 镜像与栈无论写没写成都必须收尾：否则下一次 ``span()`` 会把新 span
             # 挂到一个早已结束的父下面（那棵树读起来完全正常，只是层级错了）。
+            # ``handle.span`` 同步换成收尾后的那一份：调用方在 ``with`` 之后读
+            # ``s.span.status`` 应当看到 ``ok``，而不是 ``unclosed``。
+            handle._span = closed
             self._replace_in_mirror(closed)
             self._detach(span)
 

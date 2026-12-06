@@ -85,7 +85,7 @@ session.close()
 ## 测试与自检
 
 ```bash
-python -m unittest discover -s tests          # 195 个用例
+python -m unittest discover -s tests          # 204 个用例
 python tools/check_doc.py                     # 文档自检：裸 § / 围栏平衡 / 公式命中可归类
 ```
 
@@ -124,9 +124,12 @@ result = loop.run("把 render 的缩进改一下")   # stop_reason ∈ final / b
 
 三重预算（步数 / 逻辑时间 / token）各自独立判定；工具结果作为**下一步的 U 段**回灌，
 行首固定 `[tool:<name>]`（U 段只能承载 user 消息，所以 tool 的 role 语义在这里让位给
-"每步一轮"）。要把它挂到 MCP 上：`pip install "ctxlattice[mcp]"` 之后
+"每步一轮"）。`max_ticks` 的粒度**就是钟的粒度**：用 `Recorder` 的逻辑钟时一个 span
+事件 = 1 tick（它实际表达"还能记多少 span 事件"）；要按真实时间计，显式传
+`clock=SystemClock()`。要把它挂到 MCP 上：`pip install "ctxlattice[mcp]"` 之后
 `python -m mcp_server --db session.db --store demo`，三个 tool（写记忆 / 装配一轮 /
-读轨迹）。MCP 是可选额外包，**核心包仍然零第三方依赖**。
+读轨迹）—— 注意这个服务必须是该 store 的**唯一写者**。MCP 是可选额外包，
+**核心包仍然零第三方依赖**。
 
 ## 文档
 

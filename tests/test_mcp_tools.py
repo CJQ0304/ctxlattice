@@ -22,7 +22,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ctxlattice import Recorder, SqliteStore  # noqa: E402
+from ctxlattice import Recorder, Session, SqliteStore  # noqa: E402
 from ctxlattice.clock import LogicalClock  # noqa: E402
 from mcp_server.tools import memory_assemble, memory_write, trace_query  # noqa: E402
 
@@ -155,6 +155,77 @@ class TestTraceQuery(_TempDb):
         result = trace_query(self.db, "s-不存在", "demo")
         self.assertIsNone(result["trace_id"])
         self.assertEqual(result["spans"], [])
+        # 首次打开会补种子行（store/session），但**不许**产生轮次或 span：
+        # "只读"在这里的定义是"不碰对话数据"，不是"一个字节都不写"。
+        self.assertEqual(self.turns(), 0)
+
+
+class TestP9KnownGap(_TempDb):
+    """P9 在"一次调用一个 Session"的形状下**检不出来** —— 已知缺口，钉在这里。"""
+
+    def test_alternating_stateless_drivers_interleave_with_no_signal(self):
+        """两个"每次调用新建 Session"的驱动交替写：两条对话混进同一条 turn 链，
+        而**一次 ``concurrent_driver`` 都不出现**。
+
+        为什么这条能成立：``_check_foreign_driver`` 需要"同一条 Session 里两次观察"
+        才能定案，而每次调用都是全新的 Session —— 检出窗口根本不存在。库里的每一行
+        都合法（发号是串行的、轮次连续），所以没有任何一层会不满意。
+
+        这不是 bug，是部署约束：**MCP 服务必须是该 store 的唯一写者**。
+        工具描述里必须照这个说，别写"某侧会永久停写"——那句话在这个形状下是假的。
+        """
+        reasons: list[str | None] = []
+
+        def mcp_driver(text: str) -> None:
+            memory_assemble(self.db, "demo", text)          # 一次调用一个 Session
+
+        def local_driver(text: str) -> None:
+            store = SqliteStore(self.db, store_id="demo")
+            session = Session.open(store=store)
+            try:
+                payload = session.send(text)
+                reasons.append(payload.degrade_reason)
+            finally:
+                session.close()
+
+        mcp_driver("MCP-1")
+        local_driver("LOCAL-1")
+        mcp_driver("MCP-2")
+        local_driver("LOCAL-2")
+
+        store = SqliteStore(self.db, store_id="demo")
+        store.open()
+        try:
+            texts = [turn.user_text for turn in store.read_turns(1, 4)]
+        finally:
+            store.close()
+        self.assertEqual(texts, ["MCP-1", "LOCAL-1", "MCP-2", "LOCAL-2"],
+                         "两条对话真的被混进了同一条 turn 链（正是缺口本身）")
+        self.assertNotIn("concurrent_driver", reasons,
+                         "检出竟然生效了：如果这条红，说明检测被加强了 —— "
+                         "请同时改 mcp_server 里那段『检出窗口不存在』的说明")
+
+    def test_long_lived_sessions_still_detect_the_second_driver(self):
+        """对照：两个**长驻** Session 交替 send，检出仍然有效。
+
+        没有这条，"上面那条没检出"就分不清是"形状架空了检测"还是"检测压根坏了"。
+        """
+        from ctxlattice import MemoryStore
+
+        store = MemoryStore(store_id="p9", session_id="a", top_text="把 C1 做完")
+        left = Session.open(store=store)
+        right = Session.open(store=store)
+        degraded_seen = []
+        try:
+            for index in range(1, 5):
+                degraded_seen.append(left.send("A-%d" % index).degraded)
+                degraded_seen.append(right.send("B-%d" % index).degraded)
+        finally:
+            left.close()
+            right.close()
+        self.assertTrue(any(degraded_seen),
+                        "两个长驻驱动交替写竟然一次都没标降级：检出真的坏了，"
+                        "那时上面那条『缺口』的结论就站不住了")
 
 
 class TestMcpPackageDiscipline(unittest.TestCase):
