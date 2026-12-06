@@ -19,17 +19,17 @@
 3. **token**：``payload.token_count > max_tokens`` 时**主动压一次**（``force_compact``）。
 
 ⚠️ **时间预算要一个自己会走的钟。** loop 只读 ``clock.now_tick()``、从不推进它，而
-``Recorder`` 也**不推进注入的钟**（它推进自己的私有逻辑钟，只在构造时读一次种子，
-见 `span.py` 模块头）。于是三种配置的结论是确定的：
+``Recorder`` 也**只读**不推（见 `span.py` 模块头）。所以三种配置的结论是确定的：
 
-* ``clock=SystemClock()`` → 毫秒级墙钟预算，与"开了几个 span"无关；
+* ``clock=SystemClock()`` → 毫秒级墙钟预算，真正会触顶；
 * 传一个自带步进的钟 → 按步（或自定义单位）的预算；
-* 只在 ``recorder=`` 上靠兜底借钟（通常是 ``LogicalClock``）→ 那个钟整段不动，
-  **时间预算不会触发**，步数与 token 预算照常生效。
+* 只在 ``recorder=`` 上靠兜底借钟 → 那要看那只钟本身走不走：``SystemClock`` 会走；
+  ``LogicalClock`` 没人 ``advance`` 就恒为同一个 tick，**时间预算永远不会触发**
+  （步数与 token 预算照常生效）。
 
-最后一条不是缺陷，是"加不加观测都不改变判定"的代价：轨迹层一旦去推宿主钟，一步里
+最后一条是"加不加观测都不改变判定"的代价（A7 的时钟版）：轨迹层若去推宿主钟，一步里
 开三个 span 就等于时间走了三格，``max_ticks=6`` 会变成"只跑 2 步"，而**少开观测就
-跑满 20 步** —— 同一个配置两种结论，那就是观测层在改控制流（A7）。
+跑满 20 步** —— 同一个配置两种结论，那就是观测层在改控制流。
 
 token 预算这一格有个容易写错的地方：压缩做不动时**不要**另造一份"全量历史
 payload"。``send()`` 已经把这一轮 append 进去了，另造一份必然把本轮用户消息重复
@@ -224,9 +224,9 @@ class AgentLoop:
         chosen_clock = clock if clock is not None else getattr(recorder, "clock", None)
         if chosen_clock is None and budget.max_ticks is not None:
             raise LatticeError(
-                "开了 max_ticks 却没有钟：请显式传 clock（逻辑钟），"
-                "或让 recorder 暴露 clock。**不会**退回墙钟 —— 墙钟让"
-                "「同一调用序列 → 同一预算判定」这条前提静默失效")
+                "开了 max_ticks 却没有钟：请显式传一个**会自己走**的 clock"
+                "（``SystemClock`` 天然会走；``LogicalClock`` 要你自己 advance）。"
+                "**不会**退回墙钟 —— 墙钟让「同一调用序列 → 同一预算判定」静默失效")
         if chosen_clock is not None and not callable(getattr(chosen_clock, "now_tick", None)):
             raise LatticeError(
                 "AgentLoop 的 clock 必须提供 now_tick()，实测 %s"

@@ -99,6 +99,8 @@ def build_server(db_path: str, store_id: str = "default"):
         kind ∈ {turn, llm_call, tool_call, compaction}，status=unclosed 表示
         "开始了但没有结论"（进程在 span 内被杀），它是正确的记录，不是超时。
         只有被记录器写过的 span 才有得读；本服务自己不产 span。
+        trace_id 永远由 session_id 派生（与有没有轨迹无关），库不存在时返回空轨迹
+        且**不会建库**；v1 老库（没有 span 表）会报错 —— 那不是"没有轨迹"。
         """
         return _trace_query(db_path, session_id, store_id)
 

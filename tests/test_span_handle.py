@@ -21,7 +21,26 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ctxlattice import MemoryStore, Recorder, SqliteStore  # noqa: E402
 from ctxlattice.clock import LogicalClock  # noqa: E402
 
-HANDLE_SNIPPET = 'with rec.span("tool_call", name="x") as s: s.attrs["k"] = 1'
+class _AdvanceForbiddenClock:
+    """有 ``advance``，但**一被调就抛**；同时数 ``now_tick()`` 被调了几次。
+
+    这是"Recorder 不推进宿主钟"的结构性证据：它手上根本没有那个动作，
+    所以"多开一个观测点"不可能让任何按 tick 计的预算提前触顶（A7 的时钟版）。
+    """
+
+    def __init__(self, tick: int = 0) -> None:
+        self._tick = tick
+        self.now_tick_calls = 0
+
+    def now_tick(self) -> int:
+        self.now_tick_calls += 1
+        return self._tick
+
+    def advance(self, step: int = 1) -> int:
+        raise AssertionError("宿主钟被 Recorder 推进了（step=%r）" % (step,))
+
+    def now_iso(self) -> str:
+        return "2026-01-01T00:00:00.000Z"
 
 
 class _Backends:
@@ -152,30 +171,30 @@ class TestHandleAttrs(unittest.TestCase):
 
 
 class TestRecorderClock(unittest.TestCase):
-    def test_clock_property_returns_the_injected_clock_untouched(self):
-        """``Recorder.clock`` 是**同一个**注入实例，且整棵树写完后它的 tick 一分不动。
+    def test_recorder_never_advances_the_host_clock(self):
+        """★ 结构性证据：给它一个"被 ``advance`` 就抛"的钟，写满 10 个 span 不许抛。
 
-        这是"加观测不改控制流"（A7）的时钟版：Recorder 推进的是**私有**逻辑钟
-        （种子取自注入钟），所以宿主钟的读数与"开了几个 span"无关。若哪天有人把
-        ``advance`` 挪回注入钟，一步里开三个 span 就会让时间预算少三格 ——
-        而两棵树、两份报告看起来都正常。
+        比文档硬：Recorder 里没有 ``advance`` 这个动作，所以"多开几个观测点"在物理上
+        无法推动任何 tick 预算。取数次数必须恰好是"进入 + 收尾"（2 × span 数）——
+        多一次就说明还有别人在读这只钟。
         """
-        clock = LogicalClock()
+        clock = _AdvanceForbiddenClock(tick=7)
         rec = Recorder(session_id="s1", clock=clock)
-        self.assertIs(rec.clock, clock, "clock 属性必须是注入的那个实例，不是副本")
-        with rec.span("turn", name="第 1 轮"):
-            with rec.span("llm_call", name="planner"):
-                with rec.span("tool_call", name="read_file"):
-                    pass
-        self.assertEqual(clock.now_tick(), 0,
-                         "注入的钟被推进了：tick 数会随 span 数变化，时间预算就成了观测量的函数")
-        # 而 span 自己的时序仍然逐 1 递增（私有钟在走）
-        json_text = rec.to_json()
-        self.assertIn('"start_tick":0', json_text)
-        self.assertIn('"start_tick":2', json_text)
+        for index in range(10):
+            with rec.span("tool_call", name="t%d" % index):
+                pass
+        self.assertEqual(clock.now_tick_calls, 20,
+                         "取数次数不是 进入+收尾：实测 %d" % clock.now_tick_calls)
+        self.assertEqual(clock.now_tick(), 7, "宿主钟的读数被改了")
+        self.assertEqual(rec.stats().dropped, 0)
+        spans = json.loads(rec.to_json())["spans"]
+        self.assertEqual({span["start_tick"] for span in spans}, {7},
+                         "宿主钟不动时，所有 span 的 tick 都应当是同一个读数")
+
+    def test_clock_property_is_the_injected_instance(self):
+        """``Recorder.clock`` 就是注入的那个实例（不是副本、不是新钟）。"""
+        clock = _AdvanceForbiddenClock()
+        rec = Recorder(session_id="s1", clock=clock)
+        self.assertIs(rec.clock, clock)
         self.assertFalse(hasattr(type(rec), "advance"),
-                         "Recorder 不该对外暴露推进口：推进权只在内部那一个钟上")
-
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
+                         "Recorder 不该对外暴露推进口：推进权归宿主")

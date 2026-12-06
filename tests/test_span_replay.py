@@ -37,6 +37,23 @@ DELTAS = (
 TURNS = 6
 
 
+class _WalkingClock:
+    """每次 ``now_tick()`` 前进 1，并**记下所有返回值**（用来断言"同源"）。"""
+
+    def __init__(self) -> None:
+        self._tick = 0
+        self.values: list[int] = []
+
+    def now_tick(self) -> int:
+        value = self._tick
+        self._tick += 1
+        self.values.append(value)
+        return value
+
+    def now_iso(self) -> str:
+        return "2026-01-01T00:00:00.000Z"
+
+
 def run_sequence(rec: Recorder) -> None:
     """固定的调用序列：三层嵌套 + 一个并列子节点 + 一组 attrs。"""
     with rec.span("turn", name="第 1 轮"):
@@ -88,17 +105,44 @@ class TestSpanReplay(unittest.TestCase):
         self.assertTrue(first.to_json().startswith('{"spans":'))
         self.assertIn('"trace_id":', first.to_json())
 
-    def test_ticks_start_at_zero_and_increase_strictly(self):
-        """单独断言 tick 序列：全 0 的树会让上面那条相等断言照样绿。"""
-        rec = Recorder(session_id="s1", clock=LogicalClock())
+    def test_ticks_come_from_the_host_clock(self):
+        """tick 是**宿主的**（同源），不是 Recorder 造出来的。
+
+        用一只每次 ``now_tick()`` 前进 1 的假钟：span 的每个 tick 必须是这只钟
+        **真的返回过**的值，而且取数次数恰好等于"进入 + 收尾"的次数 —— 多取一次就是
+        多一个时钟使用者，少取一次就是有人替它编了个值。
+        """
+        clock = _WalkingClock()
+        rec = Recorder(session_id="s1", clock=clock)
         run_sequence(rec)
-        ticks = ticks_of(rec)
-        self.assertEqual(ticks[0], 0, "逻辑钟的起点必须是 0，实测 %d" % ticks[0])
-        self.assertEqual(ticks, sorted(ticks), "tick 有回退：%s" % ticks)
-        self.assertEqual(len(set(ticks)), len(ticks),
-                         "tick 有重复（同级兄弟会在同一 tick 上发芽）：%s" % ticks)
-        self.assertEqual(ticks, list(range(len(ticks))),
-                         "tick 不是逐 1 递增（Recorder 是时序的唯一推进者）：%s" % ticks)
+        document = json.loads(rec.to_json())
+        returned = clock.values
+        for item in document["spans"]:
+            self.assertIn(item["start_tick"], returned,
+                          "start_tick %r 不是宿主钟给过的值" % (item["start_tick"],))
+            self.assertIn(item["end_tick"], returned,
+                          "end_tick %r 不是宿主钟给过的值" % (item["end_tick"],))
+        self.assertEqual(len(returned), 2 * len(document["spans"]),
+                         "取数次数 %d != 进入+收尾 %d：有人在额外读钟或替它编值"
+                         % (len(returned), 2 * len(document["spans"])))
+        starts = [item["start_tick"] for item in document["spans"]]
+        self.assertEqual(starts, sorted(starts), "start_tick 出现了倒流：%s" % starts)
+
+    def test_logical_clock_ticks_are_equal_and_still_reproducible(self):
+        """没人推进的 ``LogicalClock`` → 一棵树全是同一个 tick，但两遍仍逐字节相同。
+
+        这就是"时间分辨率 = 宿主钟分辨率"的形态：兄弟顺序由插入序 / rowid 承载，
+        **不**由 tick 承载。为了让时间线好看去 advance，那是伪造。
+        """
+        first = Recorder(session_id="s1", clock=LogicalClock())
+        second = Recorder(session_id="s1", clock=LogicalClock())
+        run_sequence(first)
+        run_sequence(second)
+        ticks = ticks_of(first)
+        self.assertEqual(set(ticks), {0},
+                         "没人推进的 LogicalClock 不该出现别的 tick：%s" % ticks)
+        self.assertEqual(first.to_json(), second.to_json(),
+                         "tick 全相同也必须逐字节可重放")
 
     def test_attrs_insertion_order_does_not_change_bytes(self):
         straight = Recorder(session_id="s1", clock=LogicalClock())

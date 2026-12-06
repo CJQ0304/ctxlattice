@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import os
 import shutil
 import sqlite3
@@ -76,6 +77,16 @@ def _module_level_imports(path: str) -> set[str]:
             if node.level == 0 and node.module:
                 names.add(node.module)
     return names
+
+
+def _derived_trace_id(session_id: str) -> str:
+    """独立算一遍 trace_id（**不复用**被测实现里的那个函数）。
+
+    自己算才有分辨力：如果直接调 ``ctxlattice.derive_trace_id``，那条断言就变成
+    "实现等于它自己"。
+    """
+    return hashlib.sha256(
+        b"ctxspan1\x1f" + session_id.encode("utf-8")).hexdigest()[:32]
 
 
 class _TempDb(unittest.TestCase):
@@ -183,8 +194,10 @@ class TestTraceQuery(_TempDb):
         memory_write(self.db, "demo", ["T 甲", "  P 乙", "    R 丙"])   # 先把库建出来
         before = self._rows()
         result = trace_query(self.db, "s-不存在", "demo")
-        self.assertIsNone(result["trace_id"])
         self.assertEqual(result["spans"], [])
+        # trace_id **永远派生**：它只依赖 session_id，所以"没有这个会话"与
+        # "有轨迹"必须给出同一个头。返回 None 会让同一个会话两次查询对不上。
+        self.assertEqual(result["trace_id"], _derived_trace_id("s-不存在"))
         self.assertEqual(self._rows(), before,
                          "只读查询改了库（种子行 / 迁移 / 任何写）")
 
@@ -201,14 +214,16 @@ class TestTraceQuery(_TempDb):
         finally:
             store.close()
 
-    def test_query_on_a_missing_file_is_an_error_not_a_new_database(self):
-        """``read_only`` 下"库不存在"必须报错，而不是**顺手建一个新库**。
+    def test_query_on_a_missing_file_returns_empty_and_creates_nothing(self):
+        """"库不存在" → 空轨迹（**不建库、不抛**），且 trace_id 仍是派生值。
 
-        这一条是"只查不写"的最后一道：若能静默建库，查询就变成了建库。
+        "查一个还没建的库"与"查一个不存在的会话"是同一类诚实的空结果；
+        顺手 CREATE 一个库才是真的错（那就不是只读了）。
         """
         missing = os.path.join(self.tmp, "不存在.db")
-        with self.assertRaises(StoreError):
-            trace_query(missing, "s-demo", "demo")
+        result = trace_query(missing, "s-demo", "demo")
+        self.assertEqual(result["spans"], [])
+        self.assertEqual(result["trace_id"], _derived_trace_id("s-demo"))
         self.assertFalse(os.path.exists(missing), "只读查询把库文件建出来了")
 
 
@@ -278,16 +293,19 @@ class TestP9AcrossCalls(_TempDb):
         store = MemoryStore(store_id="p9", session_id="a", top_text="把 C1 做完")
         left = Session.open(store=store)
         right = Session.open(store=store)
-        degraded_seen = []
+        reasons: list[str | None] = []
         try:
             for index in range(1, 5):
-                degraded_seen.append(left.send("A-%d" % index).degraded)
-                degraded_seen.append(right.send("B-%d" % index).degraded)
+                reasons.append(left.send("A-%d" % index).degrade_reason)
+                reasons.append(right.send("B-%d" % index).degrade_reason)
         finally:
             left.close()
             right.close()
-        self.assertTrue(any(degraded_seen),
-                        "两个长驻驱动交替写竟然一次都没标降级：检测真的坏了")
+        # 只断言"降级过"是不够的：``missing_assistant`` 也能让它绿（实测左臂连续几轮
+        # 都是它）。必须断言**P9 那一条**真的出现了。
+        self.assertIn("concurrent_driver", reasons,
+                      "两个长驻驱动交替写，一次 concurrent_driver 都没报：检测坏了。"
+                      "实测原因序列 %r" % (reasons,))
 
 
 class TestMcpPackageDiscipline(unittest.TestCase):
