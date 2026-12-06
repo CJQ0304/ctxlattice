@@ -20,6 +20,9 @@ dependencies = []
 # 精确 token 计数（MEASUREMENT-SPEC §4 的主表口径）。
 # 不装也能跑，但报告必须标 mode=estimate，结论降级为"量级判断"。
 bench = ["tiktoken>=0.5"]
+# MCP 服务端（`python -m mcp_server`）。只有把三个 tool 挂到协议上才需要它：
+# `mcp_server/tools.py` 里的纯函数实现不依赖 mcp 包，可以离线测。
+mcp = ["mcp>=1.0"]
 
 [project.urls]
 Homepage = "https://github.com/CJQ0304/ctxlattice"
@@ -34,7 +37,12 @@ Issues = "https://github.com/CJQ0304/ctxlattice/issues"
 # 这不是缺省值问题，是**交付件丢掉了测量能力**：这个包的全部卖点是「能真实测出省多少
 # token」，而 bench 一旦不在安装件里，"可测量"就只剩源码树里成立。
 # 判据：**凡是"在源码树里能跑"的东西，都要在 wheel 里再验一遍** —— 源码树不是交付物。
-packages = ["ctxlattice", "ctxlattice.bench"]
+#
+# `mcp_server` 是**顶层**包（不在 ctxlattice/ 里面），所以它不会被子包扫描自动发现 ——
+# 更要显式登记。只加 `[project.optional-dependencies] mcp = [...]` 而漏了这里，
+# `pip install '.[mcp]'` 之后 `python -m mcp_server` 就是 `No module named mcp_server`，
+# 而全量回归**全绿**（用例都跑在源码树里）。同一条失效形状，第二次出现。
+packages = ["ctxlattice", "ctxlattice.bench", "mcp_server"]
 
 [tool.setuptools.package-data]
 ctxlattice = ["prompts/*.md"]

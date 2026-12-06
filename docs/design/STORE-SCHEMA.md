@@ -24,10 +24,13 @@
 | 9 | `system_prompt` | 一条 system 提示正文 | 两臂 system 是否逐字节相同 |
 | 10 | `event` | 一条流水（压缩事件 / 降级记录） | 边界为何触发、失败如何降级 |
 | 11 | `measure` | 一次请求的测点 | input / cached / output |
+| 12 | `span` | 轨迹树上的一个节点（轮 / LLM 调用 / 工具调用 / 压缩） | 时间花在哪一层、错在哪一层 |
 
-视图 4 个：`v_measure`（含 arm 与 `cost_eq`）、`v_turn_boundary`（轮次 × 是否在冻结窗口内）、`v_session_stats`（对应 `SessionStats`）、`v_key_counts`（头部计数）。
+共 12 张表、视图 4 个：`v_measure`（含 arm 与 `cost_eq`）、`v_turn_boundary`（轮次 × 是否在冻结窗口内）、`v_session_stats`（对应 `SessionStats`）、`v_key_counts`（头部计数）。
 
 8/9/10 三张表不是原任务书里的，而是 ARCHITECTURE.md §4.5 的 `put_plan` / `put_system` / `append_event` 逼出来的产物——契约定了就必须有落点。其中 `plans` 取代了任务书里的「压缩边界表」：边界只是 plan 的一个字段（`epoch_turn`），单为边界建表会让「边界」和「冻结块」变成两份可互相矛盾的真相（详见第三节）。
+
+第 12 张 `span` 同样是契约逼出来的（轨迹层的 `put_span` / `close_span` / `read_spans`），但它与前 11 张表的关系是**旁路**：只写不判——不进 `rev`、不进 `plans` 的有效性判定、不进 `event`、不进 `snapshot()`。轨迹是审计，不是控制流（见第三节的 `span` 与三之三的读写契约）。
 
 **刻意不建的**：`atom`（内嵌原文副本）——副本路径由 `sha16` 完全决定（`<库>.atoms/<sha16>`），建表只会多一份会与文件系统不一致的真相；`tag` 字典表——标记按格式允许自由文本，字典表会把合法数据判成非法；变更历史表——本期不承诺审计链，见第九节；`stats` 表——`SessionStats` 全部可从 `turn`/`event`/`measure`/`plans` 现算（见 `v_session_stats`），落冗余列必然漂。
 
@@ -39,7 +42,7 @@
 
 ```sql
 -- ============================================================
--- C1 上下文存储 schema v1
+-- C1 上下文存储 schema v2（v2 = v1 + `span` 表；v1 → v2 的差量见第七节）
 -- ============================================================
 
 -- 1. 库：一个作用域一棵键树。所有内容的「版本」与「指纹」只此一处。
@@ -287,6 +290,42 @@ CREATE TABLE IF NOT EXISTS measure (
     UNIQUE (session_id, turn_no, attempt)   -- 重试不虚增样本
 );
 
+-- 12. 轨迹 span（只写不判：不进 rev / 不进 plan 有效性 / 不进 event，见第三节）
+-- 不用 WITHOUT ROWID：读回按 `ORDER BY start_tick, rowid` 取**稳定插入序**，
+-- 而 rowid 只在普通表上存在。span 的 id 是哈希，字典序 ≠ 树的时序序，
+-- 所以 rowid 是"同一 tick 内谁先发芽"的唯一载体，不能省。
+CREATE TABLE IF NOT EXISTS span (
+    id          TEXT    PRIMARY KEY
+                CHECK (length(id) = 16 AND id NOT GLOB '*[^0-9a-f]*'),
+    session_id  TEXT    NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+    parent_id   TEXT    REFERENCES span(id),   -- 根为 NULL；父必须先于子存在
+    kind        TEXT    NOT NULL
+                CHECK (kind IN ('turn', 'llm_call', 'tool_call', 'compaction')),
+    name        TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
+    -- 逻辑钟（与 event.at_tick 同源），不是墙钟：墙钟进库，两次回放的顺序就可能不同
+    start_tick  INTEGER NOT NULL CHECK (start_tick >= 0),
+    -- 未收尾必须留 NULL，所以约束要显式放行 NULL（三值逻辑下 `NULL >= x` 是 NULL，
+    -- 写成 `end_tick >= start_tick` 会把所有未收尾的 span 判成违反）
+    end_tick    INTEGER CHECK (end_tick IS NULL OR end_tick >= start_tick),
+    -- 'unclosed' 的语义是「没有结论」，不是「超时」：进程在 span 内死掉，这行就永远
+    -- 停在这里，它是正确的记录。禁止退出时把剩余 unclosed 批量改写成 timeout。
+    status      TEXT    NOT NULL
+                CHECK (status IN ('ok', 'error', 'timeout', 'policy_denied',
+                                  'oom', 'exit_nonzero', 'unclosed')),
+    tokens_in   INTEGER CHECK (tokens_in   IS NULL OR tokens_in   >= 0),
+    tokens_out  INTEGER CHECK (tokens_out  IS NULL OR tokens_out  >= 0),
+    cost_micros INTEGER CHECK (cost_micros IS NULL OR cost_micros >= 0),
+    -- 开放属性集（工具名 / 命令行 / 退出码 / 哪条预算触顶…）。只校验「是个 JSON 对象」，
+    -- 不解释内容：拆列会让每加一种 span 就改表改迁移，字典表会把合法数据判成非法。
+    attrs_json  TEXT    NOT NULL DEFAULT '{}'
+                CHECK (json_valid(attrs_json) AND json_type(attrs_json) = 'object')
+);
+-- 取整会话轨迹：WHERE session_id=? + ORDER BY start_tick, rowid，
+-- 索引内 (session_id, start_tick) 相等时隐式按 rowid 收尾，**不需要临时排序**。
+CREATE INDEX IF NOT EXISTS ix_span_session ON span(session_id, start_tick);
+-- 按树取一层子节点（以及 put_span 校验"父属于同一 session"）。
+CREATE INDEX IF NOT EXISTS ix_span_parent  ON span(parent_id);
+
 -- ============================================================
 -- 视图
 -- ============================================================
@@ -449,11 +488,32 @@ GROUP BY t.store_id;
 - `ok` 必须落库（失败也写一行）——只记成功的样本会得到**幸存者偏差**：失败的那几轮恰恰通常是 payload 最大、最容易被截断的轮次，剔掉它们等于给自己发奖。
 **`payload_hash` / `system_hash`**：不参与计费，只用于把「两臂差异只在历史段」「system 逐字节相同」从散文变成一条可执行查询（审计用）。
 
+### `span`
+**用途**：一次会话内的**轨迹树**。一行 = 一个 span（一轮、一次 LLM 调用、一次工具调用、一次压缩），嵌套由 `parent_id` 表达。它回答「时间花在哪一层、错在哪一层」，**不**回答「这份 payload 该装什么」。
+
+**为什么父必须先于子落库（不是风格，是 FK 强制的）**：`parent_id TEXT REFERENCES span(id)` 在 `PRAGMA foreign_keys = ON`（6.1）下是**即时**约束，子行 INSERT 时父行必须已经在库里。所以写路径只有一种合法形状：span **开始时**立刻 `INSERT`（`status='unclosed'`、`end_tick` 为 NULL），退出时再 `UPDATE` 收尾。这个形状恰好就是树的因果顺序——父开始必早于子开始，父结束必晚于子结束。反过来说，**要求"结束时才写一整行"是不可行的**：父得等所有子结束，等于把树变成批处理，而崩溃时整棵树全丢——那正是最该留下轨迹的时刻。
+
+**`unclosed` 的语义是「没有结论」，不是「超时」**：进程在 span 内崩溃 / 被杀，那一行永远停在 `unclosed`。这是**正确的记录**，它证明「这里开始了，没人告诉我们结果」。所以**禁止**任何"退出时把剩余 unclosed 批量改写成 `timeout`"的写法：那把「没结论」伪造成「有结论（超时）」，而归因上两者完全不同（前者说明记录不完整，后者说明被测系统真的超时）——错的方向是**静默地给报告加了一条不存在的证据**。
+
+**为什么时间用逻辑钟（`start_tick` / `end_tick`）而不是墙钟**：与 `event.at_tick` 同源（`clock.py` 的 `now_tick`）。墙钟进库，同一份 transcript 两次回放的 span 顺序就可能不同，而报告要逐字节可复现；逻辑钟还让「同一 tick 内并发发芽」成为可判定情形——那一层由 `rowid` 兜底定序（见三之三）。
+
+**为什么只写不判（A7）**：span 整表都是审计字段，而审计不得参与控制流（见 ARCHITECTURE.md §2.1 与 ARCHITECTURE.md §2.2）。它不进 `rev`、不进 `body_hash`、不进 `plans` 的有效性判定（不参与 `PV1–PV4`）、不进 `event`、不被 `snapshot()` 读。理由不是洁癖：若拿「上一条 span 是 `error`」去决定是否重压或重试，退化路径就是「每次工具报错都重压」，而它**不报错**，只是成本静默翻几倍（与 R11 同形）。因此存储层也不得提供 `has_error_spans()` 之类带「是否健康」语义的便利方法。
+
+**为什么 `attrs_json` 不拆列**：span 的属性是**开放集**（工具名、命令行、退出码、哪条预算先触顶……）。拆列意味着每加一种 span 就要改表、改迁移、改所有 `SELECT`；而字典表那类方案会把合法数据判成非法（与第一节「刻意不建 `tag` 字典表」同一条理由）。`CHECK (json_valid(...) AND json_type(...) = 'object')` 只保证「是个 JSON 对象」，**不解释内容**：内容语义归 `attrs` 的使用方，库里不建第二份白名单。它不参与任何哈希，所以序列化形态不影响确定性。
+
+**为什么没有 `trace_id` / `seq` / `level` 这类列**：树的形状已经由 `parent_id` 完整表达；`seq` 再加一列就有了「序列号与 `start_tick` 不一致」这种合法但不自洽的行；`level` 是 `parent_id` 的函数，**能推的不要存**（同 `turn.pinned`）。读侧要层级就现算。
+
+**索引与理由**（两个，各自只服务一条查询）：
+1. `ix_span_session(session_id, start_tick)` —— `read_spans` 的整会话读取：等值 + 有序，索引内 `(session_id, start_tick)` 相等时隐式按 `rowid` 收尾，`ORDER BY start_tick, rowid` **不需要临时排序**（`EXPLAIN QUERY PLAN` 实测只有一条 `SEARCH ... USING INDEX ix_span_session`，没有 `USE TEMP B-TREE FOR ORDER BY`）。
+2. `ix_span_parent(parent_id)` —— 按树取一层子节点；兼作 `put_span` 校验「父属于同一 session」的查找路径。
+
+**刻意不建的**：`(session_id, status)` —— 报告按状态过滤是**离线**读全量后再聚合（结会话时才读一次），在线路径没有任何一条按 status 查找；建了它只增写成本。`WITHOUT ROWID` 也刻意不用，理由见第二节该表的头注释（读回要稳定的插入序）。
+
 ---
 
 ## 三之二、`StorePort` 契约对照（ARCHITECTURE.md §4.5 的 P1–P10）
 
-架构文档说「宋砚秋的 schema 必须能兑现这些」。逐条给出**落点**，以及**兑现不了 / 需要改口径**的地方：
+架构文档说「这份 schema 必须能兑现这些」。逐条给出**落点**，以及**兑现不了 / 需要改口径**的地方：
 
 | # | 契约 | 本 schema 的落点 | 判定 |
 |---|---|---|---|
@@ -497,6 +557,78 @@ BEGIN × 2，COMMIT × 2 → 两个独立的读事务
 **P9 是 P7 的边界，两者不能互相推导。** P7 是**存储层**属性（库不丢数据），P9 是**会话层**属性（同一 `session_id` 只能单进程驱动）。`Session` 持有内存轮次缓冲与 plan 缓存，两个进程各驱同一 session 会各持一份缓冲，同一会话产出不同 payload——这不是数据库能拦的，只能在契约上禁止。这里要的「多进程并发写安全」= 库不丢数据；bench 两臂是两个 **session** 并发写同一个库，正好落在 P7 允许、P9 允许的区间里。
 
 **P8 已改变初稿的一处设计，值得单独记一笔。** 我原先把「同一边界只能压一次」当成幂等保证写成了 `UNIQUE(session_id, turn_no)`。P8 要求 `generation` 追加不覆盖，意味着**允许重压**。这两条不能同时成立。我选了 P8：重压是真实需求（冻结块损坏后按 `PLAN_INVALID` 重建），而「重试提交」这个幂等需求用 `UNIQUE(session_id, generation)` 就够了——重试会拿同一个 generation，重压必然是新 generation。约束边界选在哪，取决于「什么算同一个操作」，而不取决于哪个写起来更省事。
+
+---
+
+## 三之三、`span` 的读写契约（`put_span` / `close_span` / `read_spans`）
+
+三个方法只碰 `span` 一张表，且都**不得**触发 `rev`、不得写 `event`、不得让 `snapshot()` 读进来（A7，见第三节的 `span`）。签名归 ARCHITECTURE.md §4.5，这里定行为。
+
+### 记录类型：`Span` 放 `model.py`
+
+与 `Measure` 同层（`ctxlattice/model.py`），**不进 `StoreSnapshot`**：快照的形状与 `snapshot_id` 的派生式（4.4）都不能动。把一个只写不判的审计载体塞进快照，等于给指纹体系凭空加一条依赖。
+
+```python
+@dataclass(frozen=True, slots=True)
+class Span:
+    id: str            # 16 hex，调用方生成
+    session_id: str
+    kind: str          # 'turn' | 'llm_call' | 'tool_call' | 'compaction'
+    name: str          # 1..64
+    start_tick: int    # 逻辑钟（clock.now_tick）
+    status: str        # 'ok'|'error'|'timeout'|'policy_denied'|'oom'|'exit_nonzero'|'unclosed'
+    parent_id: str | None = None
+    end_tick: int | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cost_micros: int | None = None
+    attrs: Mapping[str, object] = field(default_factory=dict)   # 落 attrs_json
+```
+
+`kind` / `status` 用 `str` 而非 `Enum`：白名单的唯一定义处是 DDL 的 `CHECK`，再来一份 `Enum` 就是第二份白名单——加一个取值时漏改一处，两边都"看起来对"。
+
+### `StoreTxn.put_span(span: Span) -> None`
+
+单条 INSERT，**只在 `id` 上幂等**：
+- 同一个 span 被重复投递（进程重启后从检查点续跑、父重建后子重新挂载）不携带任何新信息——span 的身份就是那 16 hex。
+- **不得**用 `INSERT OR REPLACE`：它把已收尾的行（`status='ok'`、`end_tick` 非空）重置回 `unclosed`，等于把结论抹掉。重放要幂等，不能回退状态。
+- **不得**让 `put_span` 兼作收尾（"冲突就 UPDATE"）：一个方法一种语义，只有调用方知道自己在开始还是结束。
+- 「主键冲突就当作重放」这个口径用 `OR IGNORE` 表达最直白，但**照字面写会出问题**：SQLite 的 `OR IGNORE` 吞 `CHECK` / `NOT NULL` / `UNIQUE` 违反（对 `FOREIGN KEY` 仍抛）。于是"`name` 超 64 字""`kind` 拼错"这类**最该被发现的字段写坏**会静默不入库，库里只剩一条安静的缺口。落地用 `INSERT INTO span(...) VALUES(...) ON CONFLICT(id) DO NOTHING`：只吞 `id` 冲突，其余仍是 `IntegrityError` → `StoreCorruptError`。**验收判据：插一条 `kind='weird'` 的 span 必须抛 `StoreCorruptError`，而不是"什么都没发生"。**
+
+### `StoreTxn.close_span(span_id, *, end_tick, status, tokens_in=None, tokens_out=None, cost_micros=None, attrs=None) -> int`
+
+单条 UPDATE，**无条件**（`WHERE id = ?`，不带 `AND status = 'unclosed'`），返回 `rowcount`：
+- `rowcount == 0` → 这个 id 不在表里（从未写入 / 已被会话级 `ON DELETE CASCADE` 带走）。契约是**不补插、不抛**，由调用方记账：它手上有 span 计数，库不替它猜。
+- `rowcount == 1` → 结论已写入。**重复收尾也返回 1**，库不仲裁（P7：行级后写者胜出）；两次收尾给出不同 `status` 是调用方的 bug。
+- **为什么不能加 `AND status = 'unclosed'`**：加了之后「重复收尾」与「行不存在」都返回 0，调用方再也分不清——而这两件事的处置完全不同（前者无害，后者说明轨迹写丢了）。把可区分性留在 `rowcount` 上，比省一条判断重要。
+- **为什么 `rowcount == 0` 不抛**：收尾发生在退出路径上（异常、`cancel`、进程收到终止信号），一个 span 收尾失败不该连带父 span 收尾失败；而在那条路径上 `rowcount == 0` 是**常见正常情形**。抛错只会诱导调用方在 `except` 里再 UPDATE 一次，把"重复收尾"变成常态路径。
+- `status` 不接受 `'unclosed'`（写完等于没写）：实现侧直接 `ValueError`，**不得**静默改写成 `timeout`（理由见第三节 `unclosed` 的语义）。
+- `attrs=None` = 不动该列；给 `Mapping` = **整列替换**。不做合并：合并要先读后写，在并发收尾下就是经典的丢更新。序列化用 `json.dumps(attrs, sort_keys=True, ensure_ascii=False, separators=(",", ":"))`，让相等的映射产出相等的字节（便于人工 diff；它不参与任何哈希）。
+- 全关键字参数：三个 `int | None` 连排，位置调用必然写错一次。
+
+### `StorePort.read_spans(session_id: str) -> tuple[Span, ...]`
+
+单事务（`BEGIN` DEFERRED → 一条 SELECT → `COMMIT`，与 R1 同一纪律），一次取**整会话**，不提供 `read_span(id)`：树必须一次全读，否则"取子树"退化成一堆查询（N+1），而且分两次读就跨了快照。
+
+**固定排序 `ORDER BY start_tick, rowid`，不许省、不许换**：
+- **不用 `ORDER BY id`**：`id` 是哈希，字典序 ≠ 树序 / 时序，读出来的顺序"看着有规律、实际是随机"，同一棵树两次读库都可能不同 → 报告不可复现。
+- **不用 `ORDER BY start_tick, id`**：同一 tick 的兄弟退化成哈希序，等于第一条白说。
+- **不用 `ORDER BY rowid`**：`rowid` 只在单库内单调，跨会话 / 跨库合并时无意义；而 `start_tick` 是跨会话可比的逻辑钟。
+- **`rowid` 兜底还免费送一条性质**：父开始必早于子（FK 强制父先插），所以父的 `(start_tick, rowid)` 严格小于子——结果顺序天然是**拓扑序**，渲染树不需要二次遍历排序。
+
+**读侧校验**（写进去的不一定还合法），违反一律 `StoreCorruptError`，不修不夹紧：
+- `attrs_json` 再解析一次，非法或非 object → 抛。DDL 的 `CHECK` 只约束写路径；库文件会被别的工具改，`PRAGMA writable_schema` 更是绕过一切。
+- `end_tick < start_tick` → 抛。
+- `parent_id` 非空但不在本次结果集内 → 抛。跨会话的父子是损坏，不是"父在别的会话"：`REFERENCES span(id)` 只保证存在，不保证同会话（同会话那条由写路径校验，见下）。
+- 与 P3 同一种取舍：坏数据能写进去、到读的时候才炸。代价是"炸得晚"，换来的是不制造第二份真相。
+
+### MemoryStore 必须与 SQLite 侧**同行为**
+
+内存版没有真外键，"库替你挡"的那两条要自己查，且结果必须映射成同一个异常类型（`StoreCorruptError`，正好是 `map_error` 把 `IntegrityError` 译成的那个）。同一份坏数据在两种实现下必须给同一个异常，否则内存版绿、SQLite 版红——或者更糟，反过来静默丢轨迹。
+1. `session_id` 必须存在。
+2. `parent_id` 非空时父行必须存在，**且父的 `session_id` 与子相同**。这条 SQLite 侧也要显式查（`ix_span_parent` 就是它的查找路径）：单靠外键只保证"存在"，跨会话父子照样写得进去，而两侧行为必须一致，所以把它定成两侧都做的契约校验。
+3. 重放幂等：`id` 已存在则**忽略且不覆盖**（不能写成"覆盖 dict 条目"，那会把已收尾的行打回未收尾，正是 `INSERT OR REPLACE` 的内存版）。
+4. `read_spans` 的排序（`start_tick` + **插入序号**代替 `rowid`）与全部读侧校验都要在内存版实现。内存版少一条校验，SQLite 版就多一条只有在生产才触发的路径。
 
 ---
 
@@ -792,9 +924,37 @@ sqlite3.OperationalError: attempt to write a readonly database
 
 **打开流程**
 1. 读 `PRAGMA user_version` 得 `v`。
-2. `v == 0`（新库）→ 执行第二节 DDL → 一个事务内 `PRAGMA user_version = 1` → 建 `num_alloc` 种子。
-3. `0 < v < CURRENT` → 依次执行 `v+1 … CURRENT` 每一步。
+2. `v == 0`（新库）→ 执行第二节 DDL（它是**目标态**，已含 `span`）→ 一个事务内 `PRAGMA user_version = 2` → 建 `num_alloc` 种子。
+3. `0 < v < CURRENT` → 依次执行 `v+1 … CURRENT` 每一步（当前唯一的已存在一步是 v1 → v2，见下）。
 4. `v > CURRENT` → **拒绝打开**。旧代码读新库会静默忽略不认识的列、按旧语义写回，把新字段写丢；报错比「看起来能跑」安全得多。
+
+**v1 → v2 的差量（当前唯一一步）：只加 `span`，不改任何既有表**
+
+`SCHEMA_VERSION = 2`。v1 → v2 **只加一张表 + 两条索引**，不动任何既有表的列与约束——因此它完全落在本节「只做加法」的允许集内（旧代码读 v2 库只是"不读 span"）。
+
+```sql
+-- v1 → v2（一步一个事务：DDL + user_version 同事务提交，失败即整体回滚）
+-- 可重入靠 user_version 推进，不靠"表在不在"（理由见「每一步迁移的规矩」最后一条）。
+BEGIN IMMEDIATE;
+CREATE TABLE span ( ... );    -- ← 第二节第 12 段逐字照抄（含注释），去掉 IF NOT EXISTS
+CREATE INDEX ix_span_session ON span(session_id, start_tick);
+CREATE INDEX ix_span_parent  ON span(parent_id);
+PRAGMA user_version = 2;
+COMMIT;
+```
+
+**为什么必须真的补这一步：只把 `DDL` 常量改大不够，只把版本号改大更坏。**
+`_migrate` 的形状是：`version > CURRENT` 抛；`version == CURRENT` **直接 return，不执行 DDL**；只有 `version == 0` 才跑整份 `DDL`。于是有三种组合：
+
+| 改动 | 后果 |
+|---|---|
+| 只改 `DDL` 常量 | 已存在的 v1 库永远不执行它 → `no such table: span` 成为常态 |
+| 只把 `SCHEMA_VERSION` 改成 2 | 代码把**没有 span 表**的库盖戳成 v2（那条路径正是"不执行 DDL、只写版本号"）。此后任何 v2 → v3 的分支都会假设 span 存在，错误被推迟到一次未来的迁移里，而现场早没人记得这个库是从 v1 跳上来的——**比不做迁移更坏** |
+| `SCHEMA_VERSION = 2` + 显式 v1 分支 | 唯一正确的组合 |
+
+**不改的后果不是"少一张表"，而是静默丢轨迹。** `no such table: span` 是 `sqlite3.OperationalError`，`map_error` 的五个特例（只读 / 满 / 损坏 / busy / IO）都不匹配，落到 `isinstance(exc, sqlite3.DatabaseError)` → 基类 `StoreError`（**不是** `StoreCorruptError`——这里按实际映射写，别照"约束违反"的直觉归类）。而轨迹写路径按"记录失败不阻断对话"fail-open，`except StoreError` 把它一并吞掉：payload 照常产出、报告照常打印，只有轨迹是空的，**没有任何一条日志说得出"轨迹为什么空"**。这就是它必须是一个硬步骤、而不是一句"记得升级"的原因。
+
+**回滚 v2 → v1**：`DROP TABLE span`（两条索引随表一起删）+ `PRAGMA user_version = 1`。因为 span 只写不判（第三节），没有任何东西依赖它的存在，所以这是全套 schema 里**唯一能真正回退的一步**。迁移前的 `VACUUM INTO` 备份仍然强制（见下）。
 
 **每一步迁移的规矩**
 - 一步一个事务：DDL + `PRAGMA user_version = n` 同事务提交。SQLite 的 DDL 可回滚（`VACUUM` 除外），所以失败即整体回滚，版本号不会前进。

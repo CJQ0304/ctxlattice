@@ -108,5 +108,45 @@ class TestPackagesCoverEverySubpackage(unittest.TestCase):
             % (missing, declared))
 
 
+class TestOptionalExtras(unittest.TestCase):
+    """可选额外包的形状：extras 与 package 必须**成对**存在。
+
+    只加 extras 不登记 package 的后果，与上一类完全一样（"源码树里能跑、
+    wheel 里没有"），只是这次丢的是 `python -m mcp_server`。
+    """
+
+    def _project(self) -> dict:
+        path = os.path.join(ROOT, "pyproject.toml")
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        import tomllib
+        return tomllib.loads(raw.decode("utf-8"))["project"]
+
+    def test_core_has_zero_dependencies(self):
+        """核心包零第三方依赖是**卖点**，不是巧合：谁往里加东西都要红。"""
+        dependencies = self._project().get("dependencies", [])
+        self.assertEqual(
+            dependencies, [],
+            "核心包出现了强制依赖 %r。零依赖意味着「任何环境里都能跑」"
+            "（只用标准库）；可选能力请放进 [project.optional-dependencies]，"
+            "并在缺依赖时给出能照着做的中文提示" % (dependencies,))
+
+    def test_mcp_extra_is_declared_and_package_registered(self):
+        project = self._project()
+        extras = project.get("optional-dependencies", {}) or {}
+        self.assertIn("mcp", extras, "缺少 `mcp` extra：装了依赖也起不了服务")
+        self.assertTrue(any(spec.split(">")[0].split("=")[0].strip() == "mcp"
+                            for spec in extras["mcp"]),
+                        "`mcp` extra 里没有 mcp 本身：%r" % (extras["mcp"],))
+        declared = _declared_packages() or []
+        self.assertIn("mcp_server", declared,
+                      "`mcp_server` 没有登记进 packages：`pip install '.[mcp]'` 之后 "
+                      "`python -m mcp_server` 会是 No module named（当前 %r）" % (declared,))
+        for name in ("__init__.py", "__main__.py", "tools.py"):
+            self.assertTrue(
+                os.path.isfile(os.path.join(ROOT, "mcp_server", name)),
+                "缺 mcp_server/%s：登记了 package 也装不出一个能跑的服务" % name)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

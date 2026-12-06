@@ -72,6 +72,7 @@ from .errors import (
 )
 from .events import AtomStatus, FetchResult, SrcState, fetch, register
 from .freeze import FTier, FrozenBlock, TierStat, build_frozen_block, frozen_from_plan
+from .loop import AgentLoop, Budget, LoopResult, LoopStep, StopReason
 from .model import (
     AssemblyPlan,
     BlockKind,
@@ -89,7 +90,10 @@ from .model import (
     PayloadBlock,
     Purpose,
     Role,
+    SPAN_KINDS,
+    SPAN_STATUSES,
     SessionStats,
+    Span,
     StoreSnapshot,
     SystemPrompt,
     Topic,
@@ -108,6 +112,13 @@ from .render import (
     render_turn,
 )
 from .session import Phase, Session, make_system_prompt
+from .span import (
+    Recorder,
+    RecorderStats,
+    SpanHandle,
+    derive_trace_id,
+    to_otlp_fields,
+)
 from .store import MemoryStore, StorePort, StoreTxn
 from .store_sqlite import DDL, SCHEMA_VERSION, SqliteStore, map_error
 from .text import (
@@ -169,6 +180,9 @@ __all__ = [
     "PayloadBlock",
     "Purpose",
     "Role",
+    "SPAN_KINDS",
+    "SPAN_STATUSES",
+    "Span",
     "SessionStats",
     "StoreSnapshot",
     "SystemPrompt",
@@ -221,6 +235,18 @@ __all__ = [
     "SqliteStore",
     "StorePort",
     "StoreTxn",
+    # span（轨迹层）
+    "Recorder",
+    "RecorderStats",
+    "SpanHandle",
+    "derive_trace_id",
+    "to_otlp_fields",
+    # loop（工具循环）
+    "AgentLoop",
+    "Budget",
+    "LoopResult",
+    "LoopStep",
+    "StopReason",
     # assembler
     "AssemblyInputs",
     "assemble",
