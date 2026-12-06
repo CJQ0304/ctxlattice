@@ -85,7 +85,7 @@ session.close()
 ## 测试与自检
 
 ```bash
-python -m unittest discover -s tests          # 204 个用例
+python -m unittest discover -s tests          # 212 个用例
 python tools/check_doc.py                     # 文档自检：裸 § / 围栏平衡 / 公式命中可归类
 ```
 
@@ -114,21 +114,42 @@ python -m ctxlattice.bench -h                 # 全部开关
 `Recorder.stats().dropped` +1，对话照常。
 
 ```python
-from ctxlattice import AgentLoop, Budget, LogicalClock, Recorder
+from ctxlattice import AgentLoop, Budget, LogicalClock, MemoryStore, Policy, Recorder, Session
 
-rec = Recorder(store=store, session_id=store.session_id, clock=LogicalClock())
+_calls = {"n": 0}
+
+def call_model(payload):
+    """占位：换成你自己的 provider 调用。第一次要求调工具，第二次给最终答案。"""
+    _calls["n"] += 1
+    if _calls["n"] == 1:
+        return {"text": "先看一眼实现",
+                "tool_calls": [{"name": "read_file", "args": "render.py"}]}
+    return "已定位到 _fmt_item()，缩进改成 4 格。"
+
+def read_file(path):
+    """占位工具：真实场景里换成读文件 / 查库 / 调 API。"""
+    return "def _fmt_item(leaf, indent=2):"
+
+store = MemoryStore(store_id="demo", session_id="s1", top_text="把 C1 做完")
+session = Session.open(store=store, policy=Policy())
+rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
+
 loop = AgentLoop(session=session, llm=call_model, tools={"read_file": read_file},
-                 budget=Budget(max_steps=8, max_ticks=600, max_tokens=8000), recorder=rec)
-result = loop.run("把 render 的缩进改一下")   # stop_reason ∈ final / budget_exhausted / error
+                 budget=Budget(max_steps=4, max_tokens=8000), recorder=rec)
+result = loop.run("把 render 的缩进改一下")      # stop_reason ∈ final / budget_exhausted / error
+session.close()
 ```
 
 三重预算（步数 / 逻辑时间 / token）各自独立判定；工具结果作为**下一步的 U 段**回灌，
 行首固定 `[tool:<name>]`（U 段只能承载 user 消息，所以 tool 的 role 语义在这里让位给
-"每步一轮"）。`max_ticks` 的粒度**就是钟的粒度**：用 `Recorder` 的逻辑钟时一个 span
-事件 = 1 tick（它实际表达"还能记多少 span 事件"）；要按真实时间计，显式传
-`clock=SystemClock()`。要把它挂到 MCP 上：`pip install "ctxlattice[mcp]"` 之后
+"每步一轮"）。**开不开轨迹不改变任何一个判定**：`Recorder` 只推进自己的私有逻辑钟，
+注入的钟一分不动（A7 的时钟版）；因此时间预算要显式给一个会走的钟
+（`clock=SystemClock()` 即毫秒级墙钟），从 `recorder` 借来的逻辑钟整段不会走。
+
+要把它挂到 MCP 上：`pip install "ctxlattice[mcp]"` 之后
 `python -m mcp_server --db session.db --store demo`，三个 tool（写记忆 / 装配一轮 /
-读轨迹）—— 注意这个服务必须是该 store 的**唯一写者**。MCP 是可选额外包，
+读轨迹）。服务内按 `(库, store)` 复用长驻会话，所以 P9 的停写位跨调用有效；但部署上
+仍应让**这个服务是该 store 的唯一写者**（本地 SDK 换一个 `store_id`）。MCP 是可选额外包，
 **核心包仍然零第三方依赖**。
 
 ## 文档

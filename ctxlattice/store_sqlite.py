@@ -38,6 +38,7 @@ import json
 import os
 import sqlite3
 import time
+import urllib.parse
 from dataclasses import replace
 from typing import TYPE_CHECKING, Mapping, Sequence
 
@@ -620,6 +621,7 @@ class SqliteStore:
         clock: ClockPort | None = None,
         busy_timeout_ms: int = 5000,
         connect_attempts: int = 4,
+        read_only: bool = False,
     ) -> None:
         self.path = os.fspath(path)
         self.store_id = store_id
@@ -641,6 +643,11 @@ class SqliteStore:
         self._clock = clock
         self._busy_timeout_ms = int(busy_timeout_ms)
         self._connect_attempts = max(1, int(connect_attempts))
+        #: 只读模式：用 ``file:…?mode=ro`` URI 连接，**不**迁移、**不**建种子行，
+        #: ``begin(write=True)`` 直接抛。给"只查不写"的旁路入口用（如轨迹查询）——
+        #: 没有它，一次"只读查询"会顺手建出 store / session 两行，而调用方以为
+        #: 自己什么都没改。
+        self.read_only = bool(read_only)
         self._conn: sqlite3.Connection | None = None
         #: 连接级健康状态：``readonly`` 粘在连接上，所以状态挂在**连接**上，
         #: 不是挂在语句或事务上（STORE-SCHEMA §6.2）。
@@ -652,10 +659,15 @@ class SqliteStore:
     def open(self) -> None:
         if self._opened:
             return
-        _warn_if_sync_folder(self.path)
-        self._conn = self._connect_with_probe()
-        self._migrate(self._conn)
-        self._ensure_rows(self._conn)
+        if not self.read_only:
+            _warn_if_sync_folder(self.path)
+        conn = self._connect_with_probe()
+        self._conn = conn
+        if not self.read_only:
+            self._migrate(conn)
+            self._ensure_rows(conn)
+            # 只读模式**不迁移、不建种子行**：一个 v1 老库上没有 span 表，
+            # 读轨迹会如实抛 StoreError（而不是顺手把它升级成 v2 —— 那是写）。
         self._opened = True
 
     def close(self) -> None:
@@ -868,7 +880,15 @@ class SqliteStore:
         写事务用 ``BEGIN IMMEDIATE``：立刻拿写锁，拿不到就退避重试
         （**重试的是整个事务**，此时事务体尚未执行，所以等价于整事务重来，
         不会重放半条语句的副作用）。读事务用 ``BEGIN``（DEFERRED）。
+
+        ``read_only=True`` 时写事务**直接抛**：不靠 SQLite 的 "attempt to write a
+        readonly database" 兜底 —— 那条错误要等到语句执行才出现，而调用方那时已经
+        走完了自己的前半段逻辑（并在心里认定"写成功了"）。
         """
+        if write and self.read_only:
+            raise StoreError(
+                "这条存储是只读打开的（read_only=True）：不能执行写事务。"
+                "只读模式不会迁移 schema、不会补种子行 —— 需要的写请用可写连接")
         conn = self._ensure_conn()
         if write:
             self._begin_immediate(conn)
@@ -882,7 +902,13 @@ class SqliteStore:
 
         探针很有必要：把一条只读连接交给业务代码，它会在第一次 ``add`` 时才炸，
         而那时已经离故障点很远了（中间可能已经发出好几个 payload）。
+
+        ``read_only=True`` 走 ``file:…?mode=ro``：**不做**写探针（探针本身就是一次写），
+        也**不设** ``journal_mode`` / ``synchronous``（同样是写）。读探针换成一次
+        ``sqlite_master`` 查询 —— 它证明"库文件真的可读"，而不是"文件存在"。
         """
+        if self.read_only:
+            return self._connect_read_only()
         last: BaseException | None = None
         for attempt in range(self._connect_attempts):
             conn = None
@@ -920,6 +946,32 @@ class SqliteStore:
                 raise map_error(exc, op="open") from exc
         raise map_error(last or StoreError("无法打开数据库"), op="open")
 
+    def _connect_read_only(self) -> sqlite3.Connection:
+        """``file:…?mode=ro`` 连接：只读、不迁移、不建行。
+
+        为什么用 URI 而不是"连上之后只发 SELECT"：后者是纪律，不是结构 —— 任何
+        一条 ``INSERT``（包括 ``_ensure_rows`` 的种子、迁移器的 ``PRAGMA user_version``）
+        都能悄悄成功。``mode=ro`` 是 SQLite 自己保证的（实测写操作报
+        ``attempt to write a readonly database``）。
+
+        路径要按 URI 规则重写：反斜杠转正斜杠、特殊字符百分号转义（Windows 上
+        ``file:C:/…?mode=ro`` 可用；直接塞 ``os.sep`` 会让 SQLite 认不出盘符）。
+        """
+        uri = "file:%s?mode=ro" % urllib.parse.quote(
+            os.fspath(self.path).replace("\\", "/"), safe="/:")
+        try:
+            conn = sqlite3.connect(
+                uri, uri=True,
+                isolation_level=None,
+                timeout=max(1.0, self._busy_timeout_ms / 1000.0),
+            )
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = %d" % self._busy_timeout_ms)
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()   # 读探针
+            return conn
+        except sqlite3.Error as exc:
+            raise map_error(exc, op="open(read_only)") from exc
+
     def _ensure_conn(self) -> sqlite3.Connection:
         """取一条可用连接；上次被判定为「只读」的连接在这里被换掉。
 
@@ -932,8 +984,9 @@ class SqliteStore:
                 self.recycle_count += 1
             self._discard_conn()
             self._conn = self._connect_with_probe()
-            self._migrate(self._conn)
-            self._ensure_rows(self._conn)
+            if not self.read_only:
+                self._migrate(self._conn)
+                self._ensure_rows(self._conn)
             self._conn_dead = False
             self._opened = True
         return self._conn

@@ -181,3 +181,58 @@ class TestReadmeBlockRunsVerbatim(_TempDb):
                                "库里 rev = 0：文件建出来了，但那条归因没落库")
         finally:
             store.close()
+
+
+# ---------------------------------------------------------------------------
+# 第二个招牌示例：轨迹层 + 工具循环。同样**逐字执行**。
+# ---------------------------------------------------------------------------
+def _readme_loop_block() -> str:
+    """抽出「轨迹层与工具循环」下面那个 ```python 代码块。
+
+    按小节定位。这一段比「快速开始」更容易烂：它涉及 ``Budget`` 的字段名、
+    ``Recorder`` 的构造参数、以及"从 recorder 借钟"这条兜底 —— 任何一处改了
+    而没同步，读者拿到的是 ``AttributeError`` 或构造期 ``LatticeError``，
+    而**源码树里没有任何一条用例会红**（所以我们在这里 exec 它）。
+    """
+    with open(README, encoding="utf-8") as handle:
+        text = handle.read()
+    start = text.index("## 轨迹层与工具循环")
+    fence = text.index("```python", start)
+    body = fence + len("```python")
+    end = text.index("```", body)
+    return text[body:end]
+
+
+class TestReadmeLoopBlockRunsVerbatim(unittest.TestCase):
+    def test_the_block_is_extracted_from_the_right_section(self):
+        code = _readme_loop_block()
+        self.assertIn("AgentLoop(", code)
+        self.assertIn("Budget(", code)
+        self.assertIn("Recorder(", code)
+        self.assertEqual(code.count("```"), 0, "代码块没截干净")
+
+    def test_the_block_actually_runs(self):
+        """真跑一遍：必须走到 FINAL，而且轨迹真的记下来了。"""
+        import tempfile
+
+        namespace: dict = {"__name__": "__readme_loop_example__"}
+        cwd = os.getcwd()
+        tmp = tempfile.mkdtemp()
+        os.chdir(tmp)
+        try:
+            exec(compile(_readme_loop_block(), "<README 工具循环>", "exec"), namespace)
+        finally:
+            os.chdir(cwd)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        result = namespace.get("result")
+        self.assertIsNotNone(result, "示例没有留下 result")
+        self.assertEqual(result.stop_reason.value, "final",
+                         "示例应当以 final 结束，实测 %r" % (result.stop_reason,))
+        self.assertEqual(len(result.steps), 2, "第一次调工具、第二次给答案 → 恰好 2 步")
+        self.assertEqual(result.steps[0].tool_names, ("read_file",))
+        # 轨迹真的落了：两步各一个 turn + llm_call，第一步还有 tool_call
+        spans = namespace["store"].read_spans("s1")
+        self.assertEqual([span.kind for span in spans].count("turn"), 2)
+        self.assertEqual([span.kind for span in spans].count("tool_call"), 1)
+        self.assertEqual(namespace["rec"].stats().dropped, 0)

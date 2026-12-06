@@ -13,16 +13,27 @@
 ``read_spans()`` "库里**真正**有什么" —— 另一侧的事，本模块不提供
 ===============  ==========================================================
 
-**Recorder 是 span 时序的唯一推进者。** 进入时取一次 ``clock.now_tick()`` 并给
-逻辑钟一步 ``advance(1)``，收尾时再取一次（不 advance）。任何别的地方都不许推进
-这个钟 —— 两处同时推进会让"同一个调用序列"产出两种 tick 序列，而两棵树各自都
-看着"完全正常"。
+**Recorder 是 span 时序的唯一推进者** —— 但它推进的是**自己的私有逻辑钟**，不是
+调用方注入的那个钟。构造时读一次注入钟的当前 tick 当种子（``LogicalClock(seed)``），
+之后每进入一个 span 给私有钟 ``advance(1)``，收尾时再取一次（不 advance）。**注入的钟
+从构造那刻起就不再被读写**。
+
+为什么必须这样（A7 的时钟版）：若 Recorder 去推注入的钟，一次工具循环里"开三个 span"
+就等于"时间走了三格" —— 于是**多开几个观测点就能改变时间预算的判定**，而那是控制流。
+实测过：``max_ticks=6`` 下带 recorder 只跑 3 步（每步 3 个 span 各推 1 tick），不带
+recorder 跑满 20 步且 ``max_ticks`` 静默失效 —— 同一个配置两种结论，且两边看着都对。
+私有钟把"观测的频率"和"时钟的走速"彻底解耦：**加不加观测，tick 预算的判定都一样**。
+
+代价（明写）：注入 ``LogicalClock`` 时宿主钟从此停在种子上不动，所以"从 recorder 借钟
+来做时间预算"的调用方永远等不到超时 —— 那不是缺陷，是这条解耦的必然结果；要按时间
+预算就自己传一个会走的钟（``SystemClock`` 或自带步进的钟）。
 
 **可重放成立的前提**（缺一条，``to_json`` 就不是逐字节可复现的）：
 
 1. 同一调用序列（同样的嵌套顺序、同样的 ``kind`` / ``name`` / ``attrs``）；
-2. ``clock`` 是 ``LogicalClock`` / ``FrozenClock`` 这类逻辑钟（**不是** ``SystemClock``：
-   墙钟进库，两次回放的 tick 序列就不同，而且不报错）；
+2. **种子**可复现：注入 ``LogicalClock`` / ``FrozenClock`` 时种子是确定的；
+   注入 ``SystemClock`` 时种子是墙钟，"可重放"退化为"单调"（这与既有口径一致 ——
+   墙钟进库，两次回放的 tick 序列不同，而且不报错）；
 3. ``id`` 是**派生量**（会话 + 父 + 种类 + 名称 + 起始 tick + 序号），不是
    ``uuid4()`` / 时间戳 / 内存地址；
 4. ``attrs`` 序列化时 ``sort_keys=True``（插入序不影响字节）；
@@ -43,7 +54,7 @@ import json
 from dataclasses import dataclass, replace
 from typing import Mapping
 
-from .clock import ClockPort
+from .clock import ClockPort, LogicalClock
 from .errors import LatticeError
 from .model import SPAN_STATUSES, Span
 from .store import StorePort
@@ -314,7 +325,12 @@ class Recorder:
 
         self._store = store
         self._session_id = session_id
-        self._clock = clock
+        #: 注入的钟：**只读一次**（下面取种子），此后不再读写。留着它是为了让
+        #: 调用方能拿回"我给你的那个钟"（``clock`` 属性），不是为了让本层去推它。
+        self._host_clock: ClockPort = clock
+        #: 私有的逻辑钟，以宿主钟的当前 tick 为种子。tick 的推进只发生在这里 ——
+        #: 所以"开了几个 span"永远不会改变宿主钟的读数（A7 的时钟版）。
+        self._tick = LogicalClock(int(clock.now_tick()))
         self._stack: list[Span] = []        # 开着的 span（父由栈顶决定）
         self._mirror: list[Span] = []       # 插入序 = DFS 进入序
         self._seq = 0
@@ -351,18 +367,16 @@ class Recorder:
             self._note_dropped(exc)
         return handle
 
-    # -- 供外部读的：这个记录器用的钟 --------------------------------
+    # -- 供外部读的：注入的那个钟 --------------------------------------
     @property
     def clock(self) -> ClockPort:
-        """本记录器用的时钟。**只读**：推进权只在这一个记录器手里（见模块头）。
+        """**注入的那个**钟（只读视图，同一实例）。
 
-        为什么要有这个属性：一步一环的调用方（``AgentLoop``）需要"和轨迹同源"
-        的那个钟来判时间预算，而它拿到的只有一个 recorder。没有这个属性，那边就
-        只能显式再传一个钟 —— 两份钟一错位，「同一调用序列 → 同一预算判定」立刻
-        失效，而且两边看起来都对。它只暴露**读**，不暴露 ``advance``：多一个推进者
-        就等于多一条"谁先动"的不确定性。
+        一步一环的调用方要"和轨迹同源"的钟时会读它。注意本层**不推进**这个钟：
+        span 的 tick 来自私有逻辑钟（种子取自它），所以这里读到的值在整棵树写完后
+        与构造时**一样**。想让时间预算真的走，得传一个会自己走的钟（``SystemClock``）。
         """
-        return self._clock
+        return self._host_clock
 
     # -- 出口 1：我试图记录的那棵树 ---------------------------------------
     def to_json(self, session_id: str | None = None) -> str:
@@ -406,8 +420,8 @@ class Recorder:
         attrs: Mapping[str, object] | None,
     ) -> None:
         parent_id = self._stack[-1].id if self._stack else None
-        start_tick = int(self._clock.now_tick())
-        self._advance_clock()
+        start_tick = int(self._tick.now_tick())
+        self._tick.advance(1)
         # attrs 的那一份 dict 同时挂在 handle 与 Span 上：块体里改 handle.attrs
         # 就是改这条 span 的属性（收尾时整列写回），不需要第二处同步。
         attrs_dict = dict(attrs) if attrs is not None else {}
@@ -456,7 +470,7 @@ class Recorder:
             return
         handle._closed = True
         try:
-            end_tick = int(self._clock.now_tick())      # 收尾**不** advance
+            end_tick = int(self._tick.now_tick())       # 收尾**不** advance 私有钟
             status = handle._status or ("error" if exc_type is not None else "ok")
             closed = replace(span, end_tick=end_tick, status=status)
         except Exception as exc:            # noqa: BLE001
@@ -497,18 +511,6 @@ class Recorder:
             handle._span = closed
             self._replace_in_mirror(closed)
             self._detach(span)
-
-    def _advance_clock(self) -> None:
-        """给逻辑钟一步：``LogicalClock`` 有 ``advance``，``SystemClock`` /
-        ``FrozenClock`` 没有。
-
-        用 ``try/except AttributeError`` 而不是 ``hasattr``：判断"这个钟能不能推进"
-        归钟自己 —— 墙钟不该被我们推（它自己会走），冻结钟没有可推的东西。
-        """
-        try:
-            self._clock.advance(1)
-        except AttributeError:
-            pass
 
     def _replace_in_mirror(self, span: Span) -> None:
         for index, existing in enumerate(self._mirror):
