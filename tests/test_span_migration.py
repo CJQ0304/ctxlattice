@@ -137,6 +137,49 @@ class TestSpanMigration(unittest.TestCase):
         self.assertEqual(" ".join(migrated.split()), " ".join(fresh.split()),
                          "迁移出来的 span 表与新建库的结构不同：两份 CREATE TABLE 漂移了")
 
+    def test_read_only_open_does_not_migrate_a_v1_database(self):
+        """只读打开 v1 老库：**不迁移、不补 seed、读轨迹抛 StoreError**。
+
+        只读模式跳过 ``_migrate()`` 与 ``_ensure_rows()``，这既是"查询不许写库"的要求，
+        也顺手给出一条判据：老库被一条只读查询碰过之后，``user_version`` 仍是 1、
+        ``sqlite_master`` 里仍没有 ``span`` 表、行数一行不动。若哪天有人把迁移挪进
+        只读路径，这三条会同时红。
+        """
+        conn = sqlite3.connect(self.path)
+        try:
+            before_version = conn.execute("PRAGMA user_version").fetchone()[0]
+            before = (conn.execute("SELECT COUNT(*) FROM store").fetchone()[0],
+                      conn.execute("SELECT COUNT(*) FROM session").fetchone()[0],
+                      conn.execute("SELECT COALESCE(SUM(turn_seq), 0) FROM session").fetchone()[0])
+        finally:
+            conn.close()
+        self.assertEqual(before_version, 1, "前提：这个库本来是 v1")
+
+        store = SqliteStore(self.path, store_id="t", session_id="s1",
+                            transcript_hash="b" * 64, read_only=True)
+        store.open()
+        try:
+            with self.assertRaises(StoreError):
+                # 没有 span 表 → no such table → StoreError（不是空轨迹：
+                # "结构里没有这一层"和"没有轨迹"是两件事）
+                store.read_spans("s1")
+        finally:
+            store.close()
+
+        conn = sqlite3.connect(self.path)
+        try:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1,
+                             "只读打开把老库升级了")
+            tables = {row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            self.assertNotIn("span", tables, "只读打开给老库建了 span 表")
+            after = (conn.execute("SELECT COUNT(*) FROM store").fetchone()[0],
+                     conn.execute("SELECT COUNT(*) FROM session").fetchone()[0],
+                     conn.execute("SELECT COALESCE(SUM(turn_seq), 0) FROM session").fetchone()[0])
+        finally:
+            conn.close()
+        self.assertEqual(after, before, "只读打开改了行数 / turn_seq（补了种子行）")
+
     def test_skipping_the_migration_step_is_caught(self):
         """分辨率控制：把 v1 → v2 那一步换成空语句，这条用例必须看见失败。
 

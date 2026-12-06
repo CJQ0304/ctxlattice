@@ -36,7 +36,13 @@ import threading
 from dataclasses import dataclass, field
 from typing import Sequence
 
-from ctxlattice import Policy, Session, SqliteStore, to_otlp_fields
+from ctxlattice import (
+    Policy,
+    Session,
+    SqliteStore,
+    derive_trace_id,
+    to_otlp_fields,
+)
 
 #: 默认 policy。MCP 场景下"一轮一调用"，边界频率取默认值即可 ——
 #: 这里**不**暴露 policy 参数：把策略调参放进 LLM 可达的接口里，
@@ -179,9 +185,20 @@ def memory_assemble(db_path: str, store_id: str, user_text: str) -> dict:
 def trace_query(db_path: str, session_id: str, store_id: str = "default") -> dict:
     """读一条会话的轨迹树，返回 OTLP 形状的 ``{"trace_id", "spans"}``。
 
-    **只读**：用 ``read_only=True`` 打开（``mode=ro``：不迁移、不建种子行、写事务
-    直接拒），所以"查一下轨迹"不会顺手改库。只有记录器写过的 span 才有得读 ——
+    **只读**：用 ``read_only=True`` 打开（``file:…?mode=ro``：不迁移、不建种子行、
+    写事务直接拒），所以"查一下轨迹"不会顺手改库。只有记录器写过的 span 才有得读 ——
     本服务自己不产 span。
+
+    ``trace_id`` **永远派生**（``sha256("ctxspan1" + session_id)``），不看库里有没有
+    行：它只依赖 ``session_id``，所以"库不存在 / 库在但没有这个会话 / 有轨迹"三种情形
+    给出的是**同一个** trace_id。返回 ``None`` 等于让同一个会话两次查询得到两个不同的
+    头，那句"trace_id 是派生量"在边界上就不成立。
+
+    库文件不存在 → 空轨迹（不建库、不抛）。"查一个还没建的库"与"查一个不存在的会话"
+    是同一类诚实的空结果；顺手 CREATE 一个库才是真的错。
+
+    ⚠️ 库存在但是 **v1 老库**（没有 ``span`` 表）→ 抛 ``StoreError``：那不是
+    "没有轨迹"，是"这个库的结构里根本没有轨迹这一层"，两者不该混成同一个返回值。
 
     排序由存储层定（``ORDER BY start_tick, rowid``：同一 tick 内按发芽次序），
     所以同一个库两次查询的结果一致。
@@ -190,14 +207,15 @@ def trace_query(db_path: str, session_id: str, store_id: str = "default") -> dic
     ``store_writable`` / ``degrade_reason``（否则两个字段为 ``None``）：
     "写那边已经停了吗"是查轨迹时最该顺便回答的问题。
     """
-    store = SqliteStore(db_path, store_id=store_id, session_id=session_id,
-                        read_only=True)
-    store.open()
-    try:
-        spans = store.read_spans(session_id)
-    finally:
-        store.close()
-    fields = [to_otlp_fields(span) for span in spans]
+    fields: list[dict] = []
+    if os.path.exists(os.fspath(db_path)):
+        store = SqliteStore(db_path, store_id=store_id, session_id=session_id,
+                            read_only=True)
+        store.open()
+        try:
+            fields = [to_otlp_fields(span) for span in store.read_spans(session_id)]
+        finally:
+            store.close()
 
     entry = _peek(db_path, store_id)
     state: dict = {"store_writable": None, "degrade_reason": None}
@@ -205,7 +223,7 @@ def trace_query(db_path: str, session_id: str, store_id: str = "default") -> dic
         with entry.lock:
             state = _state(entry.session)
     return {
-        "trace_id": fields[0]["trace_id"] if fields else None,
+        "trace_id": derive_trace_id(session_id),
         "spans": fields,
         **state,
     }

@@ -85,7 +85,7 @@ session.close()
 ## 测试与自检
 
 ```bash
-python -m unittest discover -s tests          # 212 个用例
+python -m unittest discover -s tests          # 215 个用例
 python tools/check_doc.py                     # 文档自检：裸 § / 围栏平衡 / 公式命中可归类
 ```
 
@@ -114,7 +114,8 @@ python -m ctxlattice.bench -h                 # 全部开关
 `Recorder.stats().dropped` +1，对话照常。
 
 ```python
-from ctxlattice import AgentLoop, Budget, LogicalClock, MemoryStore, Policy, Recorder, Session
+from ctxlattice import (AgentLoop, Budget, LogicalClock, MemoryStore, Policy, Recorder,
+                        Session, SystemClock)
 
 _calls = {"n": 0}
 
@@ -135,16 +136,21 @@ session = Session.open(store=store, policy=Policy())
 rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
 
 loop = AgentLoop(session=session, llm=call_model, tools={"read_file": read_file},
-                 budget=Budget(max_steps=4, max_tokens=8000), recorder=rec)
+                 budget=Budget(max_steps=4, max_ticks=60_000, max_tokens=8000),
+                 recorder=rec, clock=SystemClock())   # 60s 墙钟只是防跑飞
 result = loop.run("把 render 的缩进改一下")      # stop_reason ∈ final / budget_exhausted / error
 session.close()
 ```
 
 三重预算（步数 / 逻辑时间 / token）各自独立判定；工具结果作为**下一步的 U 段**回灌，
 行首固定 `[tool:<name>]`（U 段只能承载 user 消息，所以 tool 的 role 语义在这里让位给
-"每步一轮"）。**开不开轨迹不改变任何一个判定**：`Recorder` 只推进自己的私有逻辑钟，
-注入的钟一分不动（A7 的时钟版）；因此时间预算要显式给一个会走的钟
-（`clock=SystemClock()` 即毫秒级墙钟），从 `recorder` 借来的逻辑钟整段不会走。
+"每步一轮"）。**开不开轨迹不改变任何一个判定**：`Recorder` 只**读**宿主钟、一次都不
+推进（A7 的时钟版），所以 span 数结构上不可能让 tick 预算提前触顶。
+
+时间预算（`max_ticks`）因此只在你给的钟**会自己走**时才有意义：`SystemClock` 天然会走
+（上面就是毫秒级墙钟预算）；`LogicalClock` 要你自己 `advance` —— 没人推进它就恒为同一个
+tick，那项预算不会触发（步数与 token 预算照常）。`Recorder.clock` 只是把注入的钟原样
+交还，不是"替你走"的钟。
 
 要把它挂到 MCP 上：`pip install "ctxlattice[mcp]"` 之后
 `python -m mcp_server --db session.db --store demo`，三个 tool（写记忆 / 装配一轮 /

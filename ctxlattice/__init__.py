@@ -112,7 +112,13 @@ from .render import (
     render_turn,
 )
 from .session import Phase, Session, make_system_prompt
-from .span import Recorder, RecorderStats, SpanHandle, to_otlp_fields
+from .span import (
+    Recorder,
+    RecorderStats,
+    SpanHandle,
+    derive_trace_id,
+    to_otlp_fields,
+)
 from .store import MemoryStore, StorePort, StoreTxn
 from .store_sqlite import DDL, SCHEMA_VERSION, SqliteStore, map_error
 from .text import (
@@ -233,6 +239,7 @@ __all__ = [
     "Recorder",
     "RecorderStats",
     "SpanHandle",
+    "derive_trace_id",
     "to_otlp_fields",
     # loop（工具循环）
     "AgentLoop",

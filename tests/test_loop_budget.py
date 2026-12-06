@@ -220,12 +220,14 @@ class TestLoopTimeBudget(unittest.TestCase):
         self.assertEqual(rec.clock.now_tick(), 0, "宿主钟被推进了：观测在改控制流")
 
     def test_recorder_does_not_change_the_loop_at_all(self):
-        """★ 只写不判的直接证据：同一 clock、同一序列，**带与不带 recorder 的 steps 必须相同**。
+        """★ 只写不判的直接证据：同一 clock、同一序列，**带与不带 recorder 完全相同**。
 
-        之前的写法（Recorder 推进宿主钟）下，这一条会得到 3 步 vs 20 步 —— 也就是
-        "多开几个观测点就换了结论"。现在两者都跑满步数上界。
+        修复前（Recorder 推进宿主钟）这里是 3 步 vs 20 步、clock 9 vs 0 ——
+        也就是"多开几个观测点就换了结论"（A7 的时钟版）。现在两臂都是 20 步、
+        宿主钟都停在 0（Recorder 只读它，一次都不 advance）。
         """
         steps: list[int] = []
+        ticks: list[int] = []
         clock = LogicalClock()          # ★ 两臂用**同一个** clock 实例
         for with_recorder in (False, True):
             store, session = make_session("loop11")
@@ -237,13 +239,14 @@ class TestLoopTimeBudget(unittest.TestCase):
                                recorder=rec, clock=clock).run("同一序列，两种观测配置")
             session.close()
             steps.append(len(result.steps))
+            ticks.append(clock.now_tick())
 
         self.assertEqual(steps[0], steps[1],
                          "带 recorder 与不带 recorder 的步数不同（%d vs %d）："
                          "观测层改变了控制流" % (steps[0], steps[1]))
         self.assertEqual(steps, [20, 20], "两组都应当跑满 max_steps=20")
-        self.assertEqual(clock.now_tick(), 0,
-                         "整段跑完宿主钟被推进了：观测在改控制流")
+        self.assertEqual(ticks, [0, 0],
+                         "宿主钟被推动了（%r）：Recorder 只许读它" % (ticks,))
 
 
 class TestLoopTokenBudget(unittest.TestCase):
