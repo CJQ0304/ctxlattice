@@ -89,7 +89,10 @@ from .model import (
     PayloadBlock,
     Purpose,
     Role,
+    SPAN_KINDS,
+    SPAN_STATUSES,
     SessionStats,
+    Span,
     StoreSnapshot,
     SystemPrompt,
     Topic,
@@ -108,6 +111,7 @@ from .render import (
     render_turn,
 )
 from .session import Phase, Session, make_system_prompt
+from .span import Recorder, RecorderStats, SpanHandle, to_otlp_fields
 from .store import MemoryStore, StorePort, StoreTxn
 from .store_sqlite import DDL, SCHEMA_VERSION, SqliteStore, map_error
 from .text import (
@@ -169,6 +173,9 @@ __all__ = [
     "PayloadBlock",
     "Purpose",
     "Role",
+    "SPAN_KINDS",
+    "SPAN_STATUSES",
+    "Span",
     "SessionStats",
     "StoreSnapshot",
     "SystemPrompt",
@@ -221,6 +228,11 @@ __all__ = [
     "SqliteStore",
     "StorePort",
     "StoreTxn",
+    # span（轨迹层）
+    "Recorder",
+    "RecorderStats",
+    "SpanHandle",
+    "to_otlp_fields",
     # assembler
     "AssemblyInputs",
     "assemble",

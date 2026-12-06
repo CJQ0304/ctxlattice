@@ -1,6 +1,6 @@
 """SQLite 存储实现 —— **全项目唯一 import ``sqlite3`` 的文件**。
 
-schema 的唯一真相是 ``docs/design/STORE-SCHEMA.md``（11 表 4 视图），本文件的
+schema 的唯一真相是 ``docs/design/STORE-SCHEMA.md``（12 表 4 视图），本文件的
 ``DDL`` 逐字照抄它的第二节。这里只解释**为什么这么写**，不重述 DDL。
 
 四条纪律，每一条都对应一个「能跑、能过普通测试、但方案价值归零」的失效模式：
@@ -58,6 +58,7 @@ from .model import (
     Measure,
     MergeStat,
     Purpose,
+    Span,
     StoreSnapshot,
     SystemPrompt,
     Topic,
@@ -65,6 +66,7 @@ from .model import (
     Message,
     Role,
 )
+from .store import check_spans_on_read, span_attrs_json
 from .text import FMT_SCHEMA, normalize, sha16_text
 from .text import body_hash as _body_hash_of
 from .text import snapshot_id as _snapshot_id
@@ -76,12 +78,83 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # schema
 # ---------------------------------------------------------------------------
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+#: STORE-SCHEMA §2 第 12 段：``span`` 表 + 两条索引。**一份定义，两处使用** ——
+#: 新库的 ``DDL`` 里带 ``IF NOT EXISTS``，v1 → v2 的迁移里不带（迁移靠
+#: ``user_version`` 推进，不靠"表在不在"）。
+#:
+#: 为什么不做成两份文本：两份 ``CREATE TABLE span`` 就是两份会各自漂移的 schema，
+#: 改了一处、另一处没改，老库与新库的结构就会不同 —— **而且不报错**。
+#: 那正是本仓库反复出现的失效形状。
+_SPAN_STATEMENTS: tuple[str, ...] = (
+    """-- 12. 轨迹 span（只写不判：不进 rev / 不进 plan 有效性 / 不进 event，见第三节）
+-- 不用 WITHOUT ROWID：读回按 `ORDER BY start_tick, rowid` 取**稳定插入序**，
+-- 而 rowid 只在普通表上存在。span 的 id 是哈希，字典序 ≠ 树的时序序，
+-- 所以 rowid 是"同一 tick 内谁先发芽"的唯一载体，不能省。
+CREATE TABLE {ine}span (
+    id          TEXT    PRIMARY KEY
+                CHECK (length(id) = 16 AND id NOT GLOB '*[^0-9a-f]*'),
+    session_id  TEXT    NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+    parent_id   TEXT    REFERENCES span(id),   -- 根为 NULL；父必须先于子存在
+    kind        TEXT    NOT NULL
+                CHECK (kind IN ('turn', 'llm_call', 'tool_call', 'compaction')),
+    name        TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
+    -- 逻辑钟（与 event.at_tick 同源），不是墙钟：墙钟进库，两次回放的顺序就可能不同
+    start_tick  INTEGER NOT NULL CHECK (start_tick >= 0),
+    -- 未收尾必须留 NULL，所以约束要显式放行 NULL（三值逻辑下 `NULL >= x` 是 NULL，
+    -- 写成 `end_tick >= start_tick` 会把所有未收尾的 span 判成违反）
+    end_tick    INTEGER CHECK (end_tick IS NULL OR end_tick >= start_tick),
+    -- 'unclosed' 的语义是「没有结论」，不是「超时」：进程在 span 内死掉，这行就永远
+    -- 停在这里，它是正确的记录。禁止退出时把剩余 unclosed 批量改写成 timeout。
+    status      TEXT    NOT NULL
+                CHECK (status IN ('ok', 'error', 'timeout', 'policy_denied',
+                                  'oom', 'exit_nonzero', 'unclosed')),
+    tokens_in   INTEGER CHECK (tokens_in   IS NULL OR tokens_in   >= 0),
+    tokens_out  INTEGER CHECK (tokens_out  IS NULL OR tokens_out  >= 0),
+    cost_micros INTEGER CHECK (cost_micros IS NULL OR cost_micros >= 0),
+    -- 开放属性集（工具名 / 命令行 / 退出码 / 哪条预算触顶…）。只校验「是个 JSON 对象」，
+    -- 不解释内容：拆列会让每加一种 span 就改表改迁移，字典表会把合法数据判成非法。
+    attrs_json  TEXT    NOT NULL DEFAULT '{{}}'
+                CHECK (json_valid(attrs_json) AND json_type(attrs_json) = 'object')
+);""",
+    """-- 取整会话轨迹：WHERE session_id=? + ORDER BY start_tick, rowid，
+-- 索引内 (session_id, start_tick) 相等时隐式按 rowid 收尾，**不需要临时排序**。
+CREATE INDEX {ine}ix_span_session ON span(session_id, start_tick);""",
+    """-- 按树取一层子节点（以及 put_span 校验"父属于同一 session"）。
+CREATE INDEX {ine}ix_span_parent  ON span(parent_id);""",
+)
+
+
+def _span_ddl(ine: str) -> str:
+    """拼出 §2 第 12 段（``ine`` = ``"IF NOT EXISTS "`` 或空串）。
+
+    注释行留在语句里：``sqlite3.execute`` 允许前导注释，而迁移必须逐条执行
+    （``executescript`` 会先隐式 COMMIT，破坏"DDL 与 user_version 同事务"）。
+
+    模板里写的是 ``'{{}}'``，经 ``str.format`` 还原成 SQL 的 ``'{}'``（花括号转义）。
+    所以拼出来的文本与 STORE-SCHEMA 第二节**逐字一致** —— 别照着模板改那个默认值。
+    """
+    return "\n".join(statement.format(ine=ine) for statement in _SPAN_STATEMENTS)
+
+
+#: v1 → v2 的迁移语句（STORE-SCHEMA §7）：只加一张表 + 两条索引，不改任何既有表。
+#: 不带 ``IF NOT EXISTS`` —— 可重入靠 ``user_version`` 推进，不靠"表在不在"。
+MIGRATE_V1_TO_V2: tuple[str, ...] = tuple(
+    statement.format(ine="") for statement in _SPAN_STATEMENTS)
+
+#: 目标版本 → 达到该版本要执行的语句。键必须严格是连续的一步一格。
+MIGRATIONS: dict[int, tuple[str, ...]] = {2: MIGRATE_V1_TO_V2}
+
+#: ``DDL`` 里 ``span`` 那一段（带 ``IF NOT EXISTS``）。单独命名是为了让
+#: "先建一个 v1 老库再打开"的迁移用例能**精确**把它切掉 —— 切不准就测不到
+#: "老库上 span 静默消失"那条路径。
+SPAN_DDL: str = _span_ddl("IF NOT EXISTS ")
 
 #: STORE-SCHEMA §2 的 DDL，逐字照抄（含视图）。改动它 = 改库结构 = 走迁移。
 DDL = """
 -- ============================================================
--- C1 上下文存储 schema v1
+-- C1 上下文存储 schema v2（v2 = v1 + `span` 表；v1 → v2 的差量见第七节）
 -- ============================================================
 
 -- 1. 库：一个作用域一棵键树。所有内容的「版本」与「指纹」只此一处。
@@ -328,7 +401,7 @@ CREATE TABLE IF NOT EXISTS measure (
     created_at    TEXT    NOT NULL,
     UNIQUE (session_id, turn_no, attempt)   -- 重试不虚增样本
 );
-
+""" + SPAN_DDL + """
 -- ============================================================
 -- 视图
 -- ============================================================
@@ -756,6 +829,38 @@ class SqliteStore:
     # 端口成员，本身就是一片误用面。指纹只从 ``read_turns_with_hashes`` 出来，
     # 与正文同快照（P10）。
 
+    def read_spans(self, session_id: str) -> tuple[Span, ...]:
+        """整会话轨迹树，单事务（``BEGIN`` DEFERRED + 一条 SELECT + ``COMMIT``，R1 纪律）。
+
+        **排序固定 ``ORDER BY start_tick, rowid``，不许省、不许换**：
+        ``ORDER BY id`` 是哈希序（看着有规律、其实是随机）；``ORDER BY rowid`` 只在
+        单库内单调，跨库合并时无意义；``ORDER BY start_tick, id`` 让同一 tick 的兄弟
+        退化成哈希序，等于第一条白说。
+
+        ``rowid`` 兜底还免费送一条性质：父开始必早于子（外键强制父先插），所以父的
+        ``(start_tick, rowid)`` 严格小于子 —— 结果顺序天然是拓扑序。
+
+        不调 ``bump_store_reads()``：那个计数器数的是"装配一次 payload 要读几次库"，
+        轨迹是旁路（A7），把它算进去会让"装配前后差值为 0"那条断言的语义被污染。
+        """
+        if not isinstance(session_id, str) or not session_id:
+            raise StoreError(
+                "read_spans 的 session_id 必须是非空字符串，实测 %r" % (session_id,))
+        conn = self._ensure_conn()
+        self._exec(conn, "BEGIN", op="read_spans/begin")
+        try:
+            rows = self._all(
+                conn,
+                "SELECT id, session_id, parent_id, kind, name, start_tick, end_tick,"
+                " status, tokens_in, tokens_out, cost_micros, attrs_json"
+                " FROM span WHERE session_id = ? ORDER BY start_tick, rowid",
+                (session_id,), op="read_spans")
+        finally:
+            self._exec(conn, "COMMIT", op="read_spans/commit")
+        spans = tuple(_span_from_row(row) for row in rows)
+        check_spans_on_read(spans)
+        return spans
+
     # -- 写 ---------------------------------------------------------------
     def begin(self, *, write: bool = False) -> "_SqliteTxn":
         """开一个事务。
@@ -870,6 +975,15 @@ class SqliteStore:
 
         ``v > CURRENT`` **拒绝打开**：旧代码读新库会静默忽略不认识的列、按旧语义
         写回，把新字段写丢。报错比「看起来能跑」安全得多。
+
+        两个分支的差别不是风格，而是**必须真的补一步**：
+
+        * ``v == 0``（新库）→ 跑整份 ``DDL``（它是目标态，已含 ``span``）；
+        * ``0 < v < CURRENT`` → 逐步执行 ``MIGRATIONS``，每步一个事务。
+
+        只改 ``DDL`` 常量 → 已存在的 v1 库永远不执行它，``no such table: span`` 成为
+        常态；只把版本号改大 → 代码把**没有 span 表**的库盖戳成 v2（那条路径正是
+        "不执行 DDL、只写版本号"），错误被推迟到一次未来的迁移里，比不做迁移更坏。
         """
         version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         if version > SCHEMA_VERSION:
@@ -882,7 +996,23 @@ class SqliteStore:
         if version == 0:
             # executescript 会隐式提交，必须在事务之外调用。
             conn.executescript(DDL)
-        # 一步一个事务：DDL + user_version 同事务提交，失败即整体回滚。
+            self._bump_version(conn)
+            return
+        # 0 < version < CURRENT：逐步执行。DDL 与 user_version 必须同事务
+        # （SQLite 的 DDL 可回滚），失败即整体回滚，版本号不会前进。
+        self._exec(conn, "BEGIN IMMEDIATE", op="migrate")
+        try:
+            for step in range(version + 1, SCHEMA_VERSION + 1):
+                for statement in MIGRATIONS[step]:
+                    conn.execute(statement)
+            conn.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
+        except sqlite3.Error as exc:
+            self._exec(conn, "ROLLBACK", op="migrate")
+            raise map_error(exc, op="migrate v%d→v%d" % (version, SCHEMA_VERSION)) from exc
+        self._exec(conn, "COMMIT", op="migrate")
+
+    def _bump_version(self, conn: sqlite3.Connection) -> None:
+        """一步一个事务：DDL + ``user_version`` 同事务提交。"""
         self._exec(conn, "BEGIN IMMEDIATE", op="migrate")
         try:
             conn.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
@@ -945,6 +1075,20 @@ class SqliteStore:
     def _scalar(self, conn, sql, params, *, op: str):
         row = self._one(conn, sql, params, op=op)
         return None if row is None else row[0]
+
+    def _rowcount(self, conn, sql, params, *, op: str) -> int:
+        """执行一条语句并返回 ``rowcount``（只给 span 的收尾用）。
+
+        为什么单独一个方法而不是复用 ``_all``：``_all`` 返回的是行，而
+        ``close_span`` 的契约里**唯一**的返回值是"这条 UPDATE 动了 0 行还是 1 行"。
+        错误分类与 ``_all`` 逐字一致（同一个 ``map_error`` 出口）。
+        """
+        try:
+            return int(conn.execute(sql, params).rowcount)
+        except sqlite3.Error as exc:
+            if _is_readonly(exc):
+                self._conn_dead = True
+            raise map_error(exc, op=op) from exc
 
     def _load_topics(self, conn) -> tuple[Topic, ...]:
         """按 P5 的**唯一序**取整棵树：T 按 num、P 按 num、叶子按 id（插入序）。
@@ -1317,6 +1461,106 @@ class _SqliteTxn:
              measure.latency_ms, 1 if measure.ok else 0, self._store._now()),
             op="put_measure")
 
+    # -- span（旁路：不碰 store.rev / 不写 event）---------------------------
+    def put_span(self, span: Span) -> None:
+        """在 span **开始时**落一行（``status='unclosed'``、``end_tick`` NULL）。
+
+        为什么是"开始时写"而不是"结束时写一整行"：``parent_id REFERENCES span(id)``
+        在 ``foreign_keys = ON`` 下是**即时**约束，子行插入时父行必须已在库里。
+        而"结束时才写"要求父等所有子结束，等于把树变成批处理 —— 崩溃时整棵树全丢，
+        那正是最该留下轨迹的时刻。
+
+        ★ 幂等只靠 ``ON CONFLICT(id) DO NOTHING``，**不许写 ``INSERT OR IGNORE``**：
+        后者连 ``CHECK`` / ``NOT NULL`` 一起吞，于是"``kind`` 拼错""``name`` 超 64 字"
+        这类**最该被发现的字段写坏**会静默不入库，库里只剩一条安静的缺口。
+        只用 ``ON CONFLICT(id) DO NOTHING`` 时，其余的违反仍是 ``IntegrityError``
+        → ``StoreCorruptError``（``map_error`` 的既有映射）。
+
+        也**不得**用 ``INSERT OR REPLACE``：它把已收尾的行（``status='ok'``、
+        ``end_tick`` 非空）重置回 ``unclosed``，等于把结论抹掉。重放要幂等，
+        不能回退状态。
+        """
+        self._require_write("put_span")
+        if not isinstance(span, Span):
+            raise StoreError(
+                "put_span 只接受 Span，收到 %s" % type(span).__name__)
+        if span.session_id != self._store.session_id:
+            raise StoreCorruptError(
+                "span.session_id=%r 与本库的 session_id=%r 不一致：span 靠外键挂在 "
+                "session 下面，写错会话的行会以 IntegrityError 出现（内存版显式查同一条，"
+                "两侧必须给同一个异常）" % (span.session_id, self._store.session_id))
+        if span.parent_id is not None:
+            # 外键只保证"父存在"，**不保证同会话** —— 跨会话父子照样写得进去。
+            # 所以这条必须显式查（ix_span_parent 就是它的查找路径），且内存版也查。
+            parent = self._store._one(
+                self._conn, "SELECT session_id FROM span WHERE id = ?",
+                (span.parent_id,), op="put_span/parent")
+            if parent is None:
+                raise StoreCorruptError(
+                    "span %s 的 parent_id=%r 不存在：父必须先于子落库"
+                    % (span.id, span.parent_id))
+            if parent["session_id"] != span.session_id:
+                raise StoreCorruptError(
+                    "span %s 的父 %s 属于另一个会话（%r ≠ %r）：跨会话父子是损坏，"
+                    "不是『父在别的会话』"
+                    % (span.id, span.parent_id, parent["session_id"], span.session_id))
+        self._store._all(
+            self._conn,
+            "INSERT INTO span (id, session_id, parent_id, kind, name, start_tick,"
+            " end_tick, status, tokens_in, tokens_out, cost_micros, attrs_json)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+            (span.id, span.session_id, span.parent_id, span.kind, span.name,
+             int(span.start_tick),
+             None if span.end_tick is None else int(span.end_tick),
+             span.status, span.tokens_in, span.tokens_out, span.cost_micros,
+             span_attrs_json(span.attrs)),
+            op="put_span")
+
+    def close_span(
+        self,
+        span_id: str,
+        *,
+        end_tick: int,
+        status: str,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+        cost_micros: int | None = None,
+        attrs: Mapping[str, object] | None = None,
+    ) -> int:
+        """收尾，返回 ``rowcount``。**无条件** ``WHERE id = ?``。
+
+        为什么不加 ``AND status = 'unclosed'``：加了之后「重复收尾」与「行不存在」
+        都返回 0，调用方再也分不清 —— 而这两件事的处置完全不同（前者无害，
+        后者说明轨迹写丢了）。把可区分性留在 ``rowcount`` 上，比省一条判断重要。
+
+        ``rowcount == 0`` 不抛：收尾发生在退出路径上（异常、cancel、进程收到终止
+        信号），一个 span 收尾失败不该连带父 span 收尾失败；抛错只会诱导调用方在
+        ``except`` 里再 UPDATE 一次，把"重复收尾"变成常态路径。
+        """
+        self._require_write("close_span")
+        if status == "unclosed":
+            raise ValueError(
+                "close_span 不接受 status='unclosed'（写完等于没写）。"
+                "『没有结论』只能由『从未收尾』产生，不得在收尾时伪造，"
+                "也不得静默改写成 timeout")
+        assignments = ["end_tick = ?", "status = ?"]
+        params: list[object] = [int(end_tick), status]
+        for column, value in (("tokens_in", tokens_in),
+                             ("tokens_out", tokens_out),
+                             ("cost_micros", cost_micros)):
+            if value is not None:
+                assignments.append("%s = ?" % column)
+                params.append(int(value))
+        if attrs is not None:
+            # attrs=None = 不动该列；给 Mapping = 整列替换（合并要先读后写，
+            # 并发收尾下就是经典的丢更新）。
+            assignments.append("attrs_json = ?")
+            params.append(span_attrs_json(attrs))
+        params.append(span_id)
+        return self._store._rowcount(
+            self._conn, "UPDATE span SET %s WHERE id = ?" % ", ".join(assignments),
+            tuple(params), op="close_span")
+
     # -- 提交 / 回滚 ------------------------------------------------------
     def commit(self) -> None:
         if self._finished:
@@ -1511,6 +1755,37 @@ def _reason_value(reason) -> str:
     return getattr(reason, "value", str(reason))
 
 
+def _span_from_row(row: sqlite3.Row) -> Span:
+    """一行 → ``Span``。``attrs_json`` **再解析一次**（读侧校验，不修不夹紧）。
+
+    DDL 的 ``CHECK`` 只约束写路径：库文件会被别的工具改，``PRAGMA writable_schema``
+    更是绕过一切。所以读回来的东西必须重新验一遍，非法即 ``StoreCorruptError``。
+    """
+    raw = row["attrs_json"]
+    try:
+        attrs = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise StoreCorruptError(
+            "span %s 的 attrs_json 不是合法 JSON：%r" % (row["id"], raw)) from exc
+    if not isinstance(attrs, dict):
+        raise StoreCorruptError(
+            "span %s 的 attrs_json 不是 JSON 对象：%r" % (row["id"], raw))
+    return Span(
+        id=row["id"],
+        session_id=row["session_id"],
+        parent_id=row["parent_id"],
+        kind=row["kind"],
+        name=row["name"],
+        start_tick=int(row["start_tick"]),
+        end_tick=None if row["end_tick"] is None else int(row["end_tick"]),
+        status=row["status"],
+        tokens_in=None if row["tokens_in"] is None else int(row["tokens_in"]),
+        tokens_out=None if row["tokens_out"] is None else int(row["tokens_out"]),
+        cost_micros=(None if row["cost_micros"] is None else int(row["cost_micros"])),
+        attrs=attrs,
+    )
+
+
 def _check_plan_row(plan: AssemblyPlan, tokens_before: int, tokens_after: int) -> None:
     """把 ``plans`` 表的 CHECK 在**插入之前**逐条过一遍 → ``InvariantError``。
 
@@ -1630,4 +1905,12 @@ def _warn_if_sync_folder(path: str) -> None:
             return
 
 
-__all__ = ["DDL", "SCHEMA_VERSION", "SqliteStore", "map_error"]
+__all__ = [
+    "DDL",
+    "MIGRATIONS",
+    "MIGRATE_V1_TO_V2",
+    "SCHEMA_VERSION",
+    "SPAN_DDL",
+    "SqliteStore",
+    "map_error",
+]
