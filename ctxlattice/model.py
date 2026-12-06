@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Mapping, Protocol
 
@@ -336,6 +336,53 @@ class Measure:
     ok: bool = True              # 失败也要落一行：否则得到幸存者偏差
 
 
+#: 轨迹 span 的节点种类白名单（STORE-SCHEMA 第 12 表 ``span.kind`` 的 CHECK）。
+#:
+#: ⚠️ **两处必须同时改**：这里与 ``store_sqlite.DDL`` 里 ``span.kind`` 的 ``CHECK``
+#: 是一对。只改这里 → 新取值在内存版能写、在 SQLite 版撞 CHECK 变成
+#: ``StoreCorruptError``；只改 DDL → 读回来的行在内存版对不上白名单。
+#: 用 ``str`` 而不是 ``Enum`` 是刻意的：白名单的唯一定义处是 DDL 的 ``CHECK``，
+#: 再来一份 ``Enum`` 就是第二份白名单，加取值时漏改一处、两边都"看起来对"。
+SPAN_KINDS: tuple[str, ...] = ("turn", "llm_call", "tool_call", "compaction")
+
+#: 轨迹 span 的状态白名单（同上，与 DDL 的 ``status`` CHECK 成对）。
+#: ``unclosed`` 的语义是「没有结论」，不是「超时」：进程在 span 内死掉时那一行
+#: 永远停在这里，它是**正确的记录**，禁止在退出时批量改写成 ``timeout``。
+SPAN_STATUSES: tuple[str, ...] = (
+    "ok", "error", "timeout", "policy_denied", "oom", "exit_nonzero", "unclosed",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Span:
+    """轨迹树上的一个节点（STORE-SCHEMA 第 12 表 ``span``）。
+
+    与 ``Measure`` 同层，且**不进** ``StoreSnapshot``：快照的形状与
+    ``snapshot_id`` 的派生式都不能动 —— 把一个只写不判的审计载体塞进快照，
+    等于给指纹体系凭空加一条依赖。
+
+    它回答「时间花在哪一层、错在哪一层」，**不**回答「这份 payload 该装什么」：
+    任何字段都不参与装配、不进 ``rev``、不进 plan 的有效性判定（A7）。
+
+    ``kind`` / ``status`` 的取值见 ``SPAN_KINDS`` / ``SPAN_STATUSES``。这里
+    **不做**构造期白名单校验：唯一真相是 DDL 的 ``CHECK``，存储层拒绝未知值并
+    抛 ``StoreCorruptError``（"库接受但口径不接受"的两份白名单正是本设计要避免的形状）。
+    """
+
+    id: str                            # 16 hex，由调用方派生（不是 uuid / 时间戳）
+    session_id: str
+    kind: str                          # SPAN_KINDS
+    name: str                          # 1..64
+    start_tick: int                    # 逻辑钟（clock.now_tick），不是墙钟
+    status: str                        # SPAN_STATUSES
+    parent_id: str | None = None       # 根为 None；父必须先于子存在
+    end_tick: int | None = None        # unclosed 时留 None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cost_micros: int | None = None
+    attrs: Mapping[str, object] = field(default_factory=dict)   # 落 attrs_json
+
+
 @dataclass(frozen=True, slots=True)
 class SessionStats:
     turns: int
@@ -537,6 +584,9 @@ __all__ = [
     "Purpose",
     "Role",
     "SessionStats",
+    "SPAN_KINDS",
+    "SPAN_STATUSES",
+    "Span",
     "StoreSnapshot",
     "SystemPrompt",
     "Topic",
