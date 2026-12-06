@@ -93,7 +93,9 @@ class TestHandleAttrs(unittest.TestCase):
 
         self.assertEqual(observed["memory"], observed["sqlite"],
                          "两个后端读出的 attrs 不同：一定是某一侧收尾没写回 attrs 列")
-        self.assertEqual(observed["sqlite"], {"tool": "write_leaf", "n": 2})
+        self.assertEqual(observed["sqlite"],
+                         {"tool": "write_leaf", "n": 2, "ctxlattice.span_seq": 0},
+                         "除了调用的两个键，还应当有进入序（tick 可能是 0 分辨率）")
 
     def test_handle_span_reflects_the_closed_state(self):
         store = self.backends.memory()
@@ -114,7 +116,7 @@ class TestHandleAttrs(unittest.TestCase):
         rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
         with rec.span("tool_calll", name="x") as handle:
             handle.attrs["k"] = 1          # 块体必须照常执行
-        self.assertEqual(handle.attrs, {"k": 1})
+        self.assertEqual(handle.attrs, {"k": 1, "ctxlattice.span_seq": 0})
         # 镜像是"我试图记录的那棵树"，所以那条 span 仍在（收尾态）；
         # 但库里一条都没有 —— 存储层拒了，没有补插。
         self.assertIsNotNone(handle.span)
@@ -131,7 +133,8 @@ class TestHandleAttrs(unittest.TestCase):
             with rec.span("turn", name="第 1 轮", attrs={"a": 1}):
                 pass
             store.read_spans("s1")[0].attrs["a"] = 999       # 改一个读出来的副本
-            self.assertEqual(store.read_spans("s1")[0].attrs, {"a": 1},
+            self.assertEqual(store.read_spans("s1")[0].attrs,
+                             {"a": 1, "ctxlattice.span_seq": 0},
                              "改读出来的 attrs 改到了库里：读接口把内部状态漏出去了")
             store.close()
 
@@ -149,11 +152,13 @@ class TestHandleAttrs(unittest.TestCase):
         with rec.span("tool_call", name="第二个") as second:
             pass
         self.assertIsNot(first.attrs, second.attrs, "两个 handle 共用了一份 attrs dict")
-        self.assertEqual(first.attrs, {"tool": "write_leaf"})
-        self.assertEqual(second.attrs, {}, "第 2 条 span 带上了第 1 条的属性")
+        self.assertEqual(first.attrs, {"tool": "write_leaf", "ctxlattice.span_seq": 0})
+        self.assertEqual(second.attrs, {"ctxlattice.span_seq": 1},
+                         "第 2 条 span 带上了第 1 条的属性")
         spans = store.read_spans("s1")
         self.assertEqual([span.attrs for span in spans],
-                         [{"tool": "write_leaf"}, {}])
+                         [{"tool": "write_leaf", "ctxlattice.span_seq": 0},
+                          {"ctxlattice.span_seq": 1}])
         store.close()
 
     def test_attrs_must_be_json_serialisable(self):
@@ -165,8 +170,9 @@ class TestHandleAttrs(unittest.TestCase):
             handle.attrs["bad"] = {1, 2}   # set 不是 JSON
         self.assertEqual(rec.stats().dropped, 1)
         self.assertIn("Store", rec.stats().last_error or "")
-        # 库里那一行仍然是进入时的 attrs（`{}`），不是半坏的东西
-        self.assertEqual(store.read_spans("s1")[0].attrs, {})
+        # 库里那一行仍然是**进入时**的 attrs（只有进入序），不是半坏的东西
+        self.assertEqual(store.read_spans("s1")[0].attrs,
+                         {"ctxlattice.span_seq": 0})
         store.close()
 
 

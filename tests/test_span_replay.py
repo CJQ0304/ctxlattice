@@ -144,6 +144,35 @@ class TestSpanReplay(unittest.TestCase):
         self.assertEqual(first.to_json(), second.to_json(),
                          "tick 全相同也必须逐字节可重放")
 
+    def test_enter_order_survives_a_zero_resolution_clock(self):
+        """tick 分辨率是 0 时，**进入序**由 ``attrs["ctxlattice.span_seq"]`` 保住。
+
+        ``LogicalClock`` 没人推进 → 一棵树的 tick 全相等，那时"谁先发芽"只剩序号
+        这一条线索。序号必须与镜像（DFS 进入序）一致，且两次运行完全相同 ——
+        否则"tick 全相等"就等于把树的顺序丢掉了。
+        """
+        rec = Recorder(session_id="s1", clock=LogicalClock())
+        run_sequence(rec)
+        spans = json.loads(rec.to_json())["spans"]
+        self.assertEqual([span["attrs"]["ctxlattice.span_seq"] for span in spans],
+                         [0, 1, 2, 3], "进入序必须是 0..n-1 且与镜像的插入序一致")
+
+        again = Recorder(session_id="s1", clock=LogicalClock())
+        run_sequence(again)
+        self.assertEqual(rec.to_json(), again.to_json(),
+                         "序号必须是派生量：两次运行不该出现不同的进入序")
+
+    def test_system_clock_ticks_are_non_decreasing(self):
+        """``SystemClock`` 下两个 span 的 ``start_tick`` 必须非递减（单调，可跨进程比）。"""
+        rec = Recorder(session_id="s1", clock=SystemClock())
+        with rec.span("turn", name="第 1 轮"):
+            with rec.span("llm_call", name="llm"):
+                pass
+        starts = ticks_of(rec)
+        self.assertEqual(starts, sorted(starts),
+                         "SystemClock 下 start_tick 倒流了：%s" % starts)
+        self.assertGreaterEqual(starts[-1], starts[0])
+
     def test_attrs_insertion_order_does_not_change_bytes(self):
         straight = Recorder(session_id="s1", clock=LogicalClock())
         reversed_ = Recorder(session_id="s1", clock=LogicalClock())
