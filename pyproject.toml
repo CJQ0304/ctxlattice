@@ -9,7 +9,7 @@ description = "C1 上下文存储 SDK：由存储装配 provider 可直接发送
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "本项目" }]
+authors = [{ name = "CJQ0304", email = "cjq0304@outlook.com" }]
 keywords = ["context", "llm", "prompt", "token", "cache"]
 
 # 核心包**无强制第三方依赖**：只依赖标准库（sqlite3 / hashlib / json）。
