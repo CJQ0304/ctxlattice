@@ -475,9 +475,13 @@ def _spans_in_read_order(spans: Sequence[Span]) -> tuple[Span, ...]:
     """``ORDER BY start_tick, rowid`` 的内存等价物：``start_tick`` + 插入序号。
 
     不用 ``id`` 兜底同一 tick：``id`` 是哈希，字典序等于随机序。
+
+    返回的每一条都带**一份 attrs 副本**：调用方拿到之后改它不该改到已提交状态。
+    SQLite 侧天然如此（每次读都从 JSON 重建），内存版要自己做到 ——「读出来的东西
+    能不能反向改库」是两个后端最容易分叉的地方之一。
     """
     ordered = sorted(enumerate(spans), key=lambda pair: (pair[1].start_tick, pair[0]))
-    return tuple(span for _seq, span in ordered)
+    return tuple(replace(span, attrs=dict(span.attrs)) for _seq, span in ordered)
 
 
 def check_spans_on_read(spans: Sequence[Span]) -> None:
@@ -694,7 +698,11 @@ class _MemoryTxn:
                     % (span.id, parent.id, parent.session_id, span.session_id))
         if any(existing.id == span.id for existing in self._spans):
             return                       # 重放：忽略，不覆盖
-        self._spans.append(span)
+        # ★ 存**副本**，不是调用方手里那个 dict。Recorder 的 handle 与这条 Span
+        # 共用同一份 attrs，块体里还在改它 —— 直接存引用会让"库里有什么"随调用方
+        # 的后续写入变化，而 SQLite 侧在进入时就已经序列化成 JSON 定格了。两侧必须
+        # 同行为：跨后端不一致时，bench 的数字不可比，而差异不会以任何形式报错。
+        self._spans.append(replace(span, attrs=dict(span.attrs)))
 
     def close_span(
         self,

@@ -200,6 +200,31 @@ class TestLoopTimeBudget(unittest.TestCase):
                       budget=Budget(max_ticks=3))
         session.close()
 
+    def test_a_real_recorder_supplies_the_clock(self):
+        """``recorder=Recorder(...)`` 且**不显式传** ``clock=`` 时，时间预算仍然生效。
+
+        这条盯的是 README 那种写法：`Recorder.clock` 一旦没暴露，构造期就会抛
+        "开了 max_ticks 却没有钟"，而假记录器（自带 ``.clock``）让整个套件永远是绿的。
+
+        ⚠️ 也顺手钉住一个**已知的粒度**：``LogicalClock`` 只由 Recorder 在记 span 时
+        推进，所以一个 span 事件 = 1 tick，``max_ticks`` 实际表达的是"还能记多少个
+        span 事件"（本用例 max_ticks=6 只跑了 3 步，每步 3 个 span）。要按**步**计时
+        就传一个自己走的钟（见上一条用例）。
+        """
+        store, session = make_session("loop10")
+        rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
+        result = AgentLoop(session=session, llm=tool_forever(),
+                           tools={"read_file": lambda a: "ok"},
+                           budget=Budget(max_steps=20, max_ticks=6),
+                           recorder=rec).run("README 里的那种写法")
+        session.close()
+
+        self.assertEqual(result.stop_reason, StopReason.BUDGET_EXHAUSTED)
+        self.assertLess(len(result.steps), 20, "时间预算没生效：recorder 的钟没被取到")
+        self.assertIn("逻辑时间", result.detail or "")
+        self.assertGreater(rec.clock.now_tick(), 6,
+                           "tick 应当由 Recorder 的 span 事件推进（每步 2~3 个 span）")
+
 
 class TestLoopTokenBudget(unittest.TestCase):
     def test_token_budget_triggers_one_compaction(self):

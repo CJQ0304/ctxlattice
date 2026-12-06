@@ -14,6 +14,12 @@
    免得把 ``BEGIN IMMEDIATE`` 的写锁跨请求持有（R4）。
 3. 不碰 ``sqlite3``、不碰 ``ctxlattice.store_sqlite`` 的内部符号 —— 换存储实现时，
    这三个函数的调用点不需要跟着改。
+
+⚠️ **P9 的检出窗口在这里不存在**：每个 tool 调用都新建一个 ``Session``，而
+``_check_foreign_driver`` 需要"同一条 Session 里两次观察"才成立。所以本模块与
+本地 SDK 交替写同一条会话时，两条对话会静默混进同一条 ``turn`` 链、且没有信号。
+处置在部署侧：**MCP 服务必须是该 store 的唯一写者**（本地 SDK 换一个 ``store_id``）。
+`tests/test_mcp_tools.py` 里有两条用例分别钉住"会混且无信号"与"长驻 Session 仍能检出"。
 """
 
 from __future__ import annotations
@@ -29,6 +35,11 @@ DEFAULT_POLICY = Policy()
 
 
 def _open(db_path: str, store_id: str, *, session_id: str | None = None) -> SqliteStore:
+    """开库。注意 ``open()`` 会补种子行（``store`` / ``session`` / ``num_alloc``）：
+
+    所以"只读"的 tool 在**新库**上也会留下这几行元数据 —— 它们不改任何既有行，
+    但"连一个字节都没写"这句话不成立于全新路径。
+    """
     return SqliteStore(db_path, store_id=store_id, session_id=session_id)
 
 
