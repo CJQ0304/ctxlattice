@@ -72,6 +72,7 @@ from .errors import (
 )
 from .events import AtomStatus, FetchResult, SrcState, fetch, register
 from .freeze import FTier, FrozenBlock, TierStat, build_frozen_block, frozen_from_plan
+from .loop import AgentLoop, Budget, LoopResult, LoopStep, StopReason
 from .model import (
     AssemblyPlan,
     BlockKind,
@@ -233,6 +234,12 @@ __all__ = [
     "RecorderStats",
     "SpanHandle",
     "to_otlp_fields",
+    # loop（工具循环）
+    "AgentLoop",
+    "Budget",
+    "LoopResult",
+    "LoopStep",
+    "StopReason",
     # assembler
     "AssemblyInputs",
     "assemble",

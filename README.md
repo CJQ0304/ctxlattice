@@ -85,7 +85,7 @@ session.close()
 ## 测试与自检
 
 ```bash
-python -m unittest discover -s tests          # 129 个用例
+python -m unittest discover -s tests          # 195 个用例
 python tools/check_doc.py                     # 文档自检：裸 § / 围栏平衡 / 公式命中可归类
 ```
 
@@ -105,6 +105,28 @@ python -m ctxlattice.bench -h                 # 全部开关
 
 口径与禁止声称的结论见 [`docs/design/MEASUREMENT-SPEC.md`](docs/design/MEASUREMENT-SPEC.md)。
 实测结果见 [`bench/results/`](bench/results/)。
+
+## 轨迹层与工具循环
+
+除装配之外，SDK 还能把一次会话的**轨迹**记成 `span` 表（schema 的第 12 张表）：一行
+一个节点（轮 / LLM 调用 / 工具调用 / 压缩），嵌套由 `parent_id` 表达，时间是**逻辑 tick**
+不是墙钟。它**只写不判** —— 不进 `rev`、不进装配、不进 plan 的有效性判定；写失败只让
+`Recorder.stats().dropped` +1，对话照常。
+
+```python
+from ctxlattice import AgentLoop, Budget, LogicalClock, Recorder
+
+rec = Recorder(store=store, session_id=store.session_id, clock=LogicalClock())
+loop = AgentLoop(session=session, llm=call_model, tools={"read_file": read_file},
+                 budget=Budget(max_steps=8, max_ticks=600, max_tokens=8000), recorder=rec)
+result = loop.run("把 render 的缩进改一下")   # stop_reason ∈ final / budget_exhausted / error
+```
+
+三重预算（步数 / 逻辑时间 / token）各自独立判定；工具结果作为**下一步的 U 段**回灌，
+行首固定 `[tool:<name>]`（U 段只能承载 user 消息，所以 tool 的 role 语义在这里让位给
+"每步一轮"）。要把它挂到 MCP 上：`pip install "ctxlattice[mcp]"` 之后
+`python -m mcp_server --db session.db --store demo`，三个 tool（写记忆 / 装配一轮 /
+读轨迹）。MCP 是可选额外包，**核心包仍然零第三方依赖**。
 
 ## 文档
 
