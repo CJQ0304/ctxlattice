@@ -251,6 +251,14 @@ class SpanHandle:
         哪条预算触顶…），调用方在块体里往往一次要知道好几条，而一个 dict 比五个
         setter 更难写错。代价是它**不是不可变对象** —— 所以它只在收尾时整列写回一次，
         中途不产生任何写事务。
+
+        两种时态：
+
+        * **收尾之前** —— 它与 ``handle.span.attrs``、与内存镜像共享同一份 dict，
+          改它三处都能看到（收尾后会落库）；
+        * **收尾之后** —— 它是一份**脱钩的副本**：改它不落库、也不改镜像
+          （``to_json()`` 不会因为事后的写入而变化）。"我试图记录的那棵树"是收尾
+          那一刻拍的快照，不该被事后补刀。
         """
         return self._attrs
 
@@ -430,9 +438,12 @@ class Recorder:
         attrs_dict = dict(attrs) if attrs is not None else {}
         # ★ 进入序写进 attrs：宿主钟的分辨率可能是 0（逻辑钟没人推进时一棵树的
         # tick 全相等），那时"谁先发芽"只能靠**序号**保住。它完全确定
-        # （同调用序列 → 同序号），所以不影响可重放；``setdefault`` 是让调用方
-        # 显式给的值优先 —— 覆盖它等于伪造树的顺序。
-        attrs_dict.setdefault("ctxlattice.span_seq", self._seq)
+        # （同调用序列 → 同序号），所以不影响可重放。
+        #
+        # 这个键**无条件覆盖**调用方传进来的值：它是库注入的身份字段，不是开放属性。
+        # 允许调用方写 ``attrs={"ctxlattice.span_seq": 99}`` 才叫伪造树的顺序 ——
+        # 一旦能覆盖，``span_seq`` 就只是一个"调用方说了算"的普通键，顺序信息没了。
+        attrs_dict["ctxlattice.span_seq"] = self._seq
         handle._attrs = attrs_dict
         span = Span(
             id=derive_span_id(session_id=self._session_id, parent_id=parent_id,
@@ -514,10 +525,16 @@ class Recorder:
         finally:
             # 镜像与栈无论写没写成都必须收尾：否则下一次 ``span()`` 会把新 span
             # 挂到一个早已结束的父下面（那棵树读起来完全正常，只是层级错了）。
-            # ``handle.span`` 同步换成收尾后的那一份：调用方在 ``with`` 之后读
-            # ``s.span.status`` 应当看到 ``ok``，而不是 ``unclosed``。
-            handle._span = closed
-            self._replace_in_mirror(closed)
+            #
+            # ★ 收尾这一刻把 attrs **切出去**：镜像拿一份、handle 拿另一份，两者都是
+            # 收尾时的快照。此前 handle 与 Span 共用同一个 dict（块体里好改），但退出
+            # 之后再改 ``s.attrs[...]`` 若能改到镜像，"我试图记录的那棵树"就会随时间
+            # 变化 —— 两次 ``to_json()`` 不等，而库里一个字都没变（写回只发生在收尾那
+            # 一次）。那样的分叉只会在"有人事后补一笔"时出现，最难查。
+            snapshot = dict(closed.attrs)
+            handle._span = replace(closed, attrs=dict(snapshot))
+            handle._attrs = handle._span.attrs      # 两者仍是同一份（保持既有不变式）
+            self._replace_in_mirror(replace(closed, attrs=snapshot))
             self._detach(span)
 
     def _replace_in_mirror(self, span: Span) -> None:

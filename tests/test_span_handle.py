@@ -161,6 +161,54 @@ class TestHandleAttrs(unittest.TestCase):
                           {"ctxlattice.span_seq": 1}])
         store.close()
 
+    def test_caller_cannot_override_span_seq(self):
+        """``ctxlattice.span_seq`` 是库注入的身份字段：调用方盖不掉它。
+
+        允许覆盖才叫伪造树的顺序：一旦能写 ``span_seq=99``，这个键就只是"调用方说了
+        算"的普通属性，tick 分辨率是 0 时那棵树就没有任何顺序信息了。
+        """
+        for name, factory in (("memory", self.backends.memory),
+                              ("sqlite", self.backends.sqlite)):
+            store = factory()
+            store.open()
+            rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
+            with rec.span("tool_call", name="x",
+                          attrs={"ctxlattice.span_seq": 99, "tool": "write_leaf"}):
+                pass
+            attrs = store.read_spans("s1")[0].attrs
+            self.assertEqual(attrs["ctxlattice.span_seq"], 0,
+                             "%s：调用方把进入序覆盖成了 %r" % (name, attrs["ctxlattice.span_seq"]))
+            self.assertEqual(attrs["tool"], "write_leaf",
+                             "%s：其它属性不该受这条规则影响" % name)
+            store.close()
+
+    def test_writing_attrs_after_close_does_not_dirty_the_mirror(self):
+        """``with`` 退出之后再改 ``s.attrs``：镜像与库都**不许**变。
+
+        收尾那一刻把 attrs 切出去（镜像一份、handle 一份），所以退出后的写入只落在
+        那个孤儿副本上。之前两者共用同一个 dict：一次事后补刀能让 ``to_json()`` 变化而
+        库里毫无变化 —— "我试图记录的那棵树"随时间漂移，最难查。
+        """
+        for name, factory in (("memory", self.backends.memory),
+                              ("sqlite", self.backends.sqlite)):
+            store = factory()
+            store.open()
+            rec = Recorder(store=store, session_id="s1", clock=LogicalClock())
+            with rec.span("tool_call", name="x", attrs={"tool": "write_leaf"}) as handle:
+                pass
+            before_json = rec.to_json()
+            before_db = store.read_spans("s1")[0].attrs
+
+            handle.attrs["事后补刀"] = 1          # 收尾之后再改
+            handle.span.attrs["也是事后"] = 2      # 换一条路径再改一次
+
+            self.assertEqual(rec.to_json(), before_json,
+                             "%s：收尾后改 attrs 把镜像改脏了" % name)
+            self.assertEqual(store.read_spans("s1")[0].attrs, before_db,
+                             "%s：收尾后改 attrs 落库了（不该有任何写事务）" % name)
+            self.assertNotIn("事后补刀", before_db)
+            store.close()
+
     def test_attrs_must_be_json_serialisable(self):
         """不可序列化的 attrs → 收尾时被拒（fail-open：丢一个事件，不抛）。"""
         store = self.backends.memory()
