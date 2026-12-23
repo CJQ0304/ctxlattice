@@ -70,9 +70,33 @@ from .errors import (
     StoreError,
     StoreIOError,
 )
-from .events import AtomStatus, FetchResult, SrcState, fetch, register
+from .events import AtomStatus, FetchResult, SrcState, fetch, fetch_by_sha, register
 from .freeze import FTier, FrozenBlock, TierStat, build_frozen_block, frozen_from_plan
-from .loop import AgentLoop, Budget, LoopResult, LoopStep, StopReason
+from .loop import (
+    STEP_BUDGET_NOTICE,
+    AgentLoop,
+    Budget,
+    LoopResult,
+    LoopStep,
+    StopReason,
+)
+from .memory import (
+    MEMORY_GUIDE,
+    WORKFLOW_TOPIC,
+    IngestReceipt,
+    MemoryComponent,
+    ToolResultText,
+    assert_writable_lines,
+)
+from .query import (
+    MIN_QUERY_TOKENS,
+    FetchTextResult,
+    QueryError,
+    QueryResult,
+    fetch_event,
+    parse_path,
+    query_tree,
+)
 from .model import (
     AssemblyPlan,
     BlockKind,
@@ -246,7 +270,23 @@ __all__ = [
     "Budget",
     "LoopResult",
     "LoopStep",
+    "STEP_BUDGET_NOTICE",
     "StopReason",
+    # memory / query（记忆组件）
+    "FetchTextResult",
+    "IngestReceipt",
+    "MEMORY_GUIDE",
+    "MIN_QUERY_TOKENS",
+    "MemoryComponent",
+    "QueryError",
+    "QueryResult",
+    "ToolResultText",
+    "WORKFLOW_TOPIC",
+    "assert_writable_lines",
+    "fetch_by_sha",
+    "fetch_event",
+    "parse_path",
+    "query_tree",
     # assembler
     "AssemblyInputs",
     "assemble",

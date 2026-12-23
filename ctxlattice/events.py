@@ -226,6 +226,22 @@ def fetch(
     return tuple(results)
 
 
+def fetch_by_sha(
+    store: "StorePort", sha16: str, *, check_only: bool = False
+) -> FetchResult | None:
+    """按渲染序（T → P → 叶子插入序）找第一个 ``sha16`` 匹配的 E 叶子并校验取回。
+
+    没有匹配返回 ``None``（"库里没有这个指纹"是正常答案，不抛）；指纹格式校验由
+    调用方（``query.fetch_event``）在进入本函数前完成。取回复用 ``_fetch_one``：
+    校验口径（ok / DRIFT / MISS / STALE-SRC）与 ``fetch()`` 逐点相同。
+    """
+    snapshot = store.snapshot()
+    for t, p, leaf in _iter_events(snapshot.topics, None, None):
+        if leaf.sha16 == sha16:
+            return _fetch_one(store, t, p, leaf, check_only=check_only)
+    return None
+
+
 def _iter_events(
     topics: Sequence[Topic], topic: str | None, purpose: str | None
 ):
@@ -330,6 +346,7 @@ __all__ = [
     "FetchResult",
     "SrcState",
     "fetch",
+    "fetch_by_sha",
     "register",
     "relativize",
     "resolve_src",

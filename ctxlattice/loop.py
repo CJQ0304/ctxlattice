@@ -63,6 +63,9 @@ if TYPE_CHECKING:                       # 仅类型标注：运行期不产生 s
 #: 的 ``role: `` 行首切分仍能把每条工具结果切到独立的消息里。
 TOOL_RESULT_PREFIX = "[tool:%s]"
 
+#: 单步记忆工具输出总预算被耗尽时的固定提示（每步封顶，G6 的记忆侧缓解）。
+STEP_BUDGET_NOTICE = "[mem] step-budget-exhausted: result omitted; retry next step"
+
 
 class StopReason(str, Enum):
     """循环为什么停下。三种都要能被报告区分，**不许合并**。"""
@@ -104,6 +107,9 @@ class LoopStep:
     tool_names: tuple[str, ...]
     compressed: bool                 # 这一步里是否成功压过一次（token 预算触发）
     degraded: bool                   # 这一步发出的 payload 是否是降级产物
+    stored: int = 0                  # 本次外置为 E 节点 + 回执的工具结果数
+    inline: int = 0                  # 本次原文保留的结果数（≤ 阈值 / 记忆工具 / 无 memory）
+    fallback: int = 0                # 本应外置但写入失败、回退为原文的数量
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +203,7 @@ class AgentLoop:
         budget: Budget = Budget(),
         recorder: object | None = None,
         clock: object | None = None,
+        memory: object | None = None,
     ) -> None:
         for method in ("send", "observe", "force_compact"):
             if not callable(getattr(session, method, None)):
@@ -231,6 +238,32 @@ class AgentLoop:
             raise LatticeError(
                 "AgentLoop 的 clock 必须提供 now_tick()，实测 %s"
                 % type(chosen_clock).__name__)
+        if memory is not None:
+            for method in ("handle_tool_result", "count_tokens"):
+                if not callable(getattr(memory, method, None)):
+                    raise LatticeError(
+                        "AgentLoop 的 memory 必须提供 %s()，实测 %s"
+                        % (method, type(memory).__name__))
+            names = getattr(memory, "tool_names", None)
+            if names is None or isinstance(names, (str, bytes)):
+                raise LatticeError(
+                    "AgentLoop 的 memory 必须提供可迭代的 tool_names，实测 %r"
+                    % (type(names).__name__,))
+            try:
+                names_tuple = tuple(names)
+            except TypeError as exc:
+                raise LatticeError(
+                    "AgentLoop 的 memory.tool_names 必须可迭代，实测 %s"
+                    % type(names).__name__) from exc
+            if not all(isinstance(name, str) for name in names_tuple):
+                raise LatticeError(
+                    "AgentLoop 的 memory.tool_names 必须全是字符串")
+            step_budget = getattr(memory, "step_budget_tokens", None)
+            if (isinstance(step_budget, bool) or not isinstance(step_budget, int)
+                    or step_budget < 1):
+                raise LatticeError(
+                    "AgentLoop 的 memory.step_budget_tokens 必须是 ≥1 的整数，实测 %r"
+                    % (step_budget,))
 
         self._session = session
         self._llm = llm
@@ -238,6 +271,7 @@ class AgentLoop:
         self._budget = budget
         self._recorder = recorder
         self._clock = chosen_clock
+        self._memory = memory
 
     # -- 运行 -------------------------------------------------------------
     def run(self, user_text: str) -> LoopResult:
@@ -288,11 +322,12 @@ class AgentLoop:
                     stop = StopReason.FINAL
                     break
 
-                results = self._run_tools(reply.tool_calls)
+                results, n_stored, n_inline, n_fallback = self._run_tools(reply.tool_calls)
                 steps.append(LoopStep(
                     index=index, payload_tokens=payload.token_count,
                     tool_names=tuple(call.name for call in reply.tool_calls),
-                    compressed=compressed, degraded=payload.degraded))
+                    compressed=compressed, degraded=payload.degraded,
+                    stored=n_stored, inline=n_inline, fallback=n_fallback))
                 prompt = "\n".join(results)
 
         if payload is None:               # pragma: no cover - 构造期已保证 max_steps ≥ 1
@@ -364,9 +399,18 @@ class AgentLoop:
         except Exception as exc:          # noqa: BLE001 - 单步失败不炸整个循环
             return None, "%s: %s" % (type(exc).__name__, exc)
 
-    def _run_tools(self, calls: Sequence[_ToolCall]) -> list[str]:
-        """逐个执行工具，返回**下一步 U 段**用的结果串（顺序即调用顺序）。"""
+    def _run_tools(
+        self, calls: Sequence[_ToolCall]
+    ) -> tuple[list[str], int, int, int]:
+        """逐个执行工具，返回 ``(下一步 U 段的结果串, stored, inline, fallback)``。
+
+        有 ``memory`` 时：非记忆工具的结果交给 ``memory.handle_tool_result``（超阈值
+        外置为回执、失败 fail-open 回原文）；记忆工具的结果原样回灌但受每步
+        ``step_budget_tokens`` 封顶。钩子自身的任何异常都兜底为原文回灌。
+        """
         out: list[str] = []
+        stored = inline = fallback = 0
+        used = 0
         for call in calls:
             tool = self._tools.get(call.name)
             if tool is None:
@@ -378,6 +422,7 @@ class AgentLoop:
                     self._mark(handle, "policy_denied")
                 out.append(TOOL_RESULT_PREFIX % call.name
                            + " unknown tool: %s" % call.name)
+                inline += 1
                 continue
             try:
                 with self._span("tool_call", name="tool.%s" % call.name,
@@ -385,8 +430,37 @@ class AgentLoop:
                     result = _as_text(tool(call.args))
             except Exception as exc:      # noqa: BLE001 - 工具失败也要回灌给模型
                 result = "工具失败 %s: %s" % (type(exc).__name__, exc)
+
+            is_memory_tool = (
+                self._memory is not None
+                and call.name in tuple(self._memory.tool_names))
+            if self._memory is not None and not is_memory_tool:
+                try:
+                    handled = self._memory.handle_tool_result(
+                        call.name, call.args, result)
+                    text = _as_text(getattr(handled, "text", result))
+                    if bool(getattr(handled, "stored", False)):
+                        stored += 1
+                    elif bool(getattr(handled, "fallback", False)):
+                        fallback += 1
+                    else:
+                        inline += 1
+                    result = text
+                except Exception:         # noqa: BLE001 - 钩子故障不得打断循环
+                    fallback += 1
+            else:
+                if is_memory_tool:
+                    try:
+                        cost = int(self._memory.count_tokens(result))
+                    except Exception:     # noqa: BLE001 - 计数失败按 0，不阻断回灌
+                        cost = 0
+                    if used + cost > self._memory.step_budget_tokens:
+                        result = STEP_BUDGET_NOTICE
+                    else:
+                        used += cost
+                inline += 1
             out.append(TOOL_RESULT_PREFIX % call.name + " " + result)
-        return out
+        return out, stored, inline, fallback
 
 
 __all__ = [
@@ -394,6 +468,7 @@ __all__ = [
     "Budget",
     "LoopResult",
     "LoopStep",
+    "STEP_BUDGET_NOTICE",
     "StopReason",
     "TOOL_RESULT_PREFIX",
 ]

@@ -85,7 +85,7 @@ session.close()
 ## 测试与自检
 
 ```bash
-python -m unittest discover -s tests          # 219 个用例
+python -m unittest discover -s tests          # 284 个用例
 python tools/check_doc.py                     # 文档自检：裸 § / 围栏平衡 / 公式命中可归类
 ```
 
@@ -153,10 +153,54 @@ tick，那项预算不会触发（步数与 token 预算照常）。`Recorder.cl
 交还，不是"替你走"的钟。
 
 要把它挂到 MCP 上：`pip install "ctxlattice[mcp]"` 之后
-`python -m mcp_server --db session.db --store demo`，三个 tool（写记忆 / 装配一轮 /
-读轨迹）。服务内按 `(库, store)` 复用长驻会话，所以 P9 的停写位跨调用有效；但部署上
-仍应让**这个服务是该 store 的唯一写者**（本地 SDK 换一个 `store_id`）。MCP 是可选额外包，
+`python -m mcp_server --db session.db --store demo`，五个 tool（写记忆 / 装配一轮 /
+只读查键树 `memory_query` / 只读取回事件原文 `memory_fetch` / 读轨迹）。服务内按
+`(库, store)` 复用长驻会话，所以 P9 的停写位跨调用有效；但部署上仍应让**这个服务是该
+store 的唯一写者**（本地 SDK 换一个 `store_id`）。MCP 是可选额外包，
 **核心包仍然零第三方依赖**。
+
+## 记忆组件：让 AI 回顾时查记忆，而不是读回自己工作流的原文
+
+`MemoryComponent` 把工作流产物（工具结果、文件读取、子代理返回、计划等）**确定性**写进
+同一棵三层键树（`T 工作流上下文 → P <kind> → E 摘要 | src | bytes | sha256`，原文按内容
+寻址存进 `<库>.atoms/<16 位指纹>`），并把超过阈值的工具结果在下一步只留**一行回执**；
+AI 需要细节时调 `mem_query`（渐进查树）/ `mem_fetch`（按指纹取回原文）把内容查回来。
+`AgentLoop` 只需多传一个 `memory=`，不传就是原行为。
+
+```python
+from ctxlattice import AgentLoop, Budget, MemoryComponent, Policy, Session, SqliteStore
+
+def call_model(payload):
+    """占位：换成你自己的 provider 调用。先读文件；见到回执就去记忆里取回原文。"""
+    text = payload.text
+    if "[tool:read_file]" not in text:
+        return {"text": "先读一眼 render.py",
+                "tool_calls": [{"name": "read_file", "args": "render.py"}]}
+    if "status=ok" not in text:
+        sha16 = text.split("sha256=")[1][:16]        # 回执里的指纹
+        return {"text": "按回执去记忆里取原文",
+                "tool_calls": [{"name": "mem_fetch",
+                                "args": '{"sha256": "%s"}' % sha16}]}
+    return "已从记忆取回原文并确认缩进。"
+
+def read_file(path):
+    """占位工具：返回一大段原文（> 256 字节会被外置进记忆，下一步只留一行回执）。"""
+    return "def _fmt_item(leaf, indent=2):\n" + "".join(
+        "    step_%02d = leaf\n" % i for i in range(20))
+
+store = SqliteStore("memory.db", store_id="demo", session_id="s1")
+session = Session.open(store=store, policy=Policy(budget_tokens=8000))
+memory = MemoryComponent(session)
+
+loop = AgentLoop(session=session, llm=call_model,
+                 tools={**memory.tools(), "read_file": read_file},
+                 budget=Budget(max_steps=4), memory=memory)
+result = loop.run("把 render 的缩进改一下")      # stop_reason == "final"（3 步）
+session.close()
+```
+
+> 与「快速开始」一样，这段也被逐字 `exec` 过（`tests/test_memory_loop.py`）。
+> 合成工作流两臂对照：`python bench/workflow.py`（A=现状 loop / B=记忆 loop）。
 
 ## 文档
 

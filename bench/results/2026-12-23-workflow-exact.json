@@ -1,0 +1,41 @@
+{
+  "A": {
+    "arm": "A",
+    "fallback_results": 0,
+    "payload_tokens": [
+      1255,
+      1872,
+      2489,
+      3106
+    ],
+    "peak_step_tokens": 3106,
+    "raw_artifact_chars_in_window": 13680,
+    "steps": 4,
+    "stop_reason": "final",
+    "stored_results": 0,
+    "total_input_tokens": 8722
+  },
+  "B": {
+    "arm": "B",
+    "fallback_results": 0,
+    "payload_tokens": [
+      1255,
+      1499,
+      1556,
+      1611,
+      2277
+    ],
+    "peak_step_tokens": 2277,
+    "raw_artifact_chars_in_window": 2280,
+    "steps": 5,
+    "stop_reason": "final",
+    "stored_results": 3,
+    "total_input_tokens": 8198
+  },
+  "mode": "exact",
+  "scenario": {
+    "artifact_chars": 6840,
+    "artifacts": 3
+  },
+  "token_saving_pct": 6.0
+}

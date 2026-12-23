@@ -703,6 +703,17 @@ class Session:
                          fallback="buffer_only")
             return None
 
+    # -- 只读暴露 ---------------------------------------------------------
+    @property
+    def store(self) -> StorePort:
+        """底层存储端口（只读引用）。
+
+        给记忆组件这类**旁路读取者**用：``MemoryComponent.query()`` 只需要
+        ``store.snapshot()``，不该为了拿它去碰 ``Session._store``。属性本身
+        不改变任何既有语义，也不产生任何写操作。
+        """
+        return self._store
+
     def inspect(self, *, topics: Sequence[str] | None = None) -> StoreSnapshot:
         """只读旁路：给调用方/调试用，**不参与装配**。按签名抛 ``StoreError``。
 

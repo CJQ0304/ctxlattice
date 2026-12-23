@@ -38,9 +38,14 @@ from typing import Sequence
 
 from ctxlattice import (
     Policy,
+    QueryError,
     Session,
     SqliteStore,
+    assert_writable_lines,
     derive_trace_id,
+    fetch_event,
+    make_counter,
+    query_tree,
     to_otlp_fields,
 )
 
@@ -48,6 +53,27 @@ from ctxlattice import (
 #: 这里**不**暴露 policy 参数：把策略调参放进 LLM 可达的接口里，
 #: 等于让模型决定自己的成本口径。
 DEFAULT_POLICY = Policy()
+
+#: 只读查询用的计数器（惰性建一次：exact 模式下加载编码器不便宜）。
+_COUNTER = None
+
+
+def _counter():
+    global _COUNTER
+    if _COUNTER is None:
+        _COUNTER = make_counter(DEFAULT_POLICY)
+    return _COUNTER
+
+
+def _read_state(db_path: str, store_id: str) -> dict:
+    """只读旁路顺带报告写侧健康：有长驻会话就带上它的 ``store_writable`` /
+    ``degrade_reason``，没有就是 ``None``（与 ``trace_query`` 同法）。"""
+    entry = _peek(db_path, store_id)
+    state: dict = {"store_writable": None, "degrade_reason": None}
+    if entry is not None:
+        with entry.lock:
+            state = _state(entry.session)
+    return state
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +166,11 @@ def memory_write(db_path: str, store_id: str, lines: Sequence[str]) -> dict:
 
     增量非法（层级顺序写错、编号被指定……）→ ``AttributionError`` 直接抛出：
     那是**调用方的程序错误**，把它转成"写入成功"会让模型永远学不会正确格式。
+
+    **预留主题守卫**：增量里出现 ``T 工作流上下文`` → ``QueryError`` 拒绝 ——
+    预留主题只由确定性摄取通道写入；模型经 MCP 也不能往里写归因。
     """
+    assert_writable_lines(list(lines))
     entry = _entry(db_path, store_id)
     with entry.lock:
         stat = entry.session.attribute(list(lines))
@@ -179,6 +209,76 @@ def memory_assemble(db_path: str, store_id: str, user_text: str) -> dict:
         "degraded": payload.degraded,
         "boundary": payload.boundary,
         **state,
+    }
+
+
+def memory_query(
+    db_path: str, store_id: str, path: str | None = None,
+    query: str | None = None, max_tokens: int = 1024,
+) -> dict:
+    """只读查三层键树：无参 = 骨架；``path`` = 主题 / 目的；``query`` = 关键词搜索。
+
+    **只读**：用 ``read_only=True`` 的连接读（不建库、不迁移、不写、不产轮次）；
+    库不存在 → ``text="[mem] 尚无记忆（库不存在）"``、``rev=None``（不建库、不抛）。
+    输出总 token（含表头与截断页脚）不超过 ``max_tokens``（下限 128）。
+    参数非法（path 不存在 / path 与 query 同时给 / 太小的 max_tokens）→ ``QueryError``。
+    """
+    state = _read_state(db_path, store_id)
+    if not os.path.exists(os.fspath(db_path)):
+        text = "[mem] 尚无记忆（库不存在）"
+        return {
+            "text": text, "level": "skeleton", "path": None, "query": None,
+            "rev": None, "hits": None, "truncated": False, "shown_lines": 0,
+            "total_lines": 0, "token_count": _counter().count(text), **state,
+        }
+    store = SqliteStore(db_path, store_id=store_id, read_only=True)
+    store.open()
+    try:
+        result = query_tree(store, path=path, query=query,
+                            max_tokens=max_tokens, counter=_counter())
+    finally:
+        store.close()
+    return {
+        "text": result.text, "level": result.level, "path": result.path,
+        "query": result.query, "rev": result.rev, "hits": result.hits,
+        "truncated": result.truncated, "shown_lines": result.shown_lines,
+        "total_lines": result.total_lines, "token_count": result.token_count,
+        **state,
+    }
+
+
+def memory_fetch(
+    db_path: str, store_id: str, sha16: str, offset: int = 0,
+    max_tokens: int = 1024,
+) -> dict:
+    """按 16 位 ``sha16`` 取回 E 节点原文（校验哈希；``offset`` 支持字符分页）。
+
+    **只读**（同上）。``sha16`` 格式非法 → ``QueryError``；格式合法但库里没有 →
+    ``status="not_found"``（不抛）。取回内容与登记指纹不符 → ``status="drift"``，
+    此时正文不给（``text`` 只有表头与说明行）。库不存在 → ``status="not_found"``。
+    """
+    if (not isinstance(sha16, str) or len(sha16) != 16
+            or any(ch not in "0123456789abcdef" for ch in sha16)):
+        raise QueryError("sha256 必须是 16 位小写十六进制，实测 %r" % (sha16,))
+    state = _read_state(db_path, store_id)
+    if not os.path.exists(os.fspath(db_path)):
+        return {
+            "sha256": sha16, "status": "not_found", "summary": None, "bytes": None,
+            "text": None, "offset": offset, "next_offset": None,
+            "truncated": False, "token_count": 0, **state,
+        }
+    store = SqliteStore(db_path, store_id=store_id, read_only=True)
+    store.open()
+    try:
+        result = fetch_event(store, sha16, offset=offset,
+                             max_tokens=max_tokens, counter=_counter())
+    finally:
+        store.close()
+    return {
+        "sha256": result.sha16, "status": result.status, "summary": result.summary,
+        "bytes": result.nbytes, "text": result.text, "offset": result.offset,
+        "next_offset": result.next_offset, "truncated": result.truncated,
+        "token_count": result.token_count, **state,
     }
 
 
@@ -229,5 +329,5 @@ def trace_query(db_path: str, session_id: str, store_id: str = "default") -> dic
     }
 
 
-__all__ = ["DEFAULT_POLICY", "close_all", "memory_assemble", "memory_write",
-           "trace_query"]
+__all__ = ["DEFAULT_POLICY", "close_all", "memory_assemble", "memory_fetch",
+           "memory_query", "memory_write", "trace_query"]

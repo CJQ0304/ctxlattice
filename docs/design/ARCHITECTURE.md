@@ -93,7 +93,7 @@ SDK 从存储里**装配**出一份 provider 可直接发送的 payload：
 | 1 | 只存 `frozen_sha16`，不存 `frozen_text` | 把**哈希**当成了**F 本身** | 装配期只能重算；而边界间归因写入会改库 → 重算结果变 → 前缀断 | 自查（§5.4） |
 | 2 | `plan.store_rev != 当前 rev → PLAN_INVALID` | 把**冻结时的快照版本**当成了**有效性闸门** | 每轮都判失效 → 每轮重压 → 每轮全价轮 | 由 P8 检查发现引出（§9.1） |
 | 3 | 把 `snapshot_id` 当作"plan 是否仍匹配当前库"的依据 | 同上，把**内容指纹**当成**有效性** | 同 2 | 同 2 |
-| 4 | 对**全表**校验 `snapshot_id`（含历史 generation 行） | 把**历史行的合法不一致**当成了**损坏** | 每个旧 generation 都报 `StoreCorruptError`，而库完全健康；随后必然有人去"修"，把健康库改坏 | P6 落地时发现|
+| 4 | 对**全表**校验 `snapshot_id`（含历史 generation 行） | 把**历史行的合法不一致**当成了**损坏** | 每个旧 generation 都报 `StoreCorruptError`，而库完全健康；随后必然有人去"修"，把健康库改坏 | P6 落地时发现 |
 
 四者共同点：**不改正确性，只吃掉方案的全部收益，且不产生任何错误信号。**
 它们无法被"功能是否正常"的测试抓住，只能被"成本是否异常"的测试抓住。
@@ -2226,7 +2226,7 @@ transcript 的 meta/附带文件 → attribute_lines（T/P/R/E 行）
 | # | 事项 | 归属 | 我的接口约束 |
 |---|---|---|---|
 | Q1 | SQLite schema、事务隔离级别、索引设计 | `STORE-SCHEMA.md`（已交付） | 必须兑现 §4.5 的 P1–P10；端口签名见 §4.5，**不要改签名，可加内部方法**（本轮新增 `read_turns_with_hashes`：正文与指纹**一次事务交出**，不许拆两个方法，见 P10） |
-| Q2 | `snapshot()` 如何做到"一致只读视图"（WAL / 单连接 / 读写锁） | 已定：WAL + 读事务 + `BEGIN IMMEDIATE` 写） | P1、P2 是硬要求；`snapshot_id` 定义见 **P6**——⚠️ **它不等于 `body_hash[:16]`**，两者输入集不相交（见 §4.5「两个哈希的分工」） |
+| Q2 | `snapshot()` 如何做到"一致只读视图"（WAL / 单连接 / 读写锁） | 已定：WAL + 读事务 + `BEGIN IMMEDIATE` 写 | P1、P2 是硬要求；`snapshot_id` 定义见 **P6**——⚠️ **它不等于 `body_hash[:16]`**，两者输入集不相交（见 §4.5「两个哈希的分工」） |
 | Q3 | 实现顺序与拆工 | 已定 | 建议顺序：`text → model → policy → tokens → store(Memory) → render → attribution → assembler → freeze → relevance → session → store_sqlite → arms → bench`。**`assembler` 必须在 `store_sqlite` 之前落地**，否则容易被存储细节污染 |
 | Q4 | 回归与拦截点 | 已定 | 最高优先级：`test_prefix_stability.py`（I1）与 `test_no_false_boundary.py`（A7）。其次 `test_failopen.py`（§10 十六行中挑 6 类高风险注入，**F16 必在其中**）与 `test_arms_parity.py` |
 | Q5 | `MEASUREMENT-SPEC §2` 的 `[R] 最近 K 轮` 措辞澄清 | ✅ 已确认（SPEC §2 已改） | K 是**段起点**参数，不是滑动窗口宽度。见 §5.3 注 |
@@ -2479,3 +2479,62 @@ I16 压缩/边界不改变 rev（rev 只由键树内容变化驱动）；写 pla
 | 归因（attribution） | 调用方给出的 T/P/R/E 增量；SDK 只校验+持久化 |
 | 事件节点（E） | 压不动的整块素材：只存摘要+指针+字节数+哈希，原文不进库 |
 | 反膨胀 | 短会话下存储比原文更长；本 SDK 在 `L < 2N` 时同样更贵 |
+
+## 附录 C：记忆组件（MemoryComponent / query）
+
+> 本节只钉已落地行为的口径；**不含 schema 变更**（仍为 v2，12 张表）。
+
+### C.1 它解决什么
+
+AI 工作流产生的上下文（工具结果、文件读取、子计划、子代理返回）默认会以原文堆在后续
+每一轮的 U/R 里。记忆组件把这些产物**确定性**写进键树，让模型回顾时**按需查询**：
+
+| 入口 | 行为 |
+|---|---|
+| `MemoryComponent.ingest_artifact(kind, content, summary=None, tag=None)` | 内容 → `write_atom()` 写 `<db>.atoms/<sha16>`；生成 `E 摘要 | src | bytes | sha256` 行经 `Session.attribute()` 写进预留子树 `T 工作流上下文 → P <kind> → E` |
+| `MemoryComponent.handle_tool_result(tool, args, result)` | 工具结果 UTF-8 字节 ≤ `inline_threshold`（默认 256）→ 原文；否则外置为一行回执 `stored sha256=<16hex> path=T…/P… bytes=<n> | read: mem_fetch sha256=<16hex>`；任何失败 fail-open 回原文（`ToolResultText.fallback=True`） |
+| `MemoryComponent.query(path=…, query=…, max_tokens=…)` / `fetch(sha16, offset=…, max_tokens=…)` | 委托 `ctxlattice.query.query_tree / fetch_event`：**只读**（只 `store.snapshot()` + 原子读）、确定性、有界 |
+| `MemoryComponent.tools()` | `mem_query` / `mem_fetch` / `mem_write` 三个 `Callable[[str], str]`（入参 JSON 文本）；`mem_write` 拒绝写预留主题 |
+| `MemoryComponent.remember(lines)` | 语义归因，委托 `Session.attribute()` |
+
+### C.2 查询输出口径（确定性）
+
+- 行序恒为 T 号升序 → P 号升序 → 叶子存储序；表头固定 `[mem] rev=<r> level=<level> …`；
+- 视图：
+  - `skeleton`（无参）：`[mem] rev=… level=skeleton topics=<n> purposes=<m>` + T/P 行；
+  - `topic`（`path="T4"`）：P 行带计数后缀 ` (R=<n>/E=<n>)`；
+  - `purpose`（`path="T4/P4.1"`）：叶行缩进 4 格，复用 `render_leaf()`（E 行含 `sha256:` 指纹）；
+  - `search`（`query=…`）：ASCII 大小写折叠子串匹配 T 名 / P 名 / 叶子文本（**不扫 atom 正文**），
+    `hits` 为自身命中的节点数，祖先行只作上下文；
+- 截断：总 token（含表头与页脚）≤ `max_tokens`（下限 `MIN_QUERY_TOKENS=128`）；
+  页脚固定 `[mem] truncated: shown=<a>/<total> lines; narrow with path= or query=`；
+- `fetch_event(sha16)`：首行 `[mem] fetch sha256=<sha16> status=<status> bytes=<n> summary=…`；
+  `status ∈ {ok, binary, drift, missing, not_found}`；`ok` 时正文按字符偏移分页，
+  页脚 `[mem] truncated: offset=<off> shown=<k>/<total chars>; next offset=<off2>`；
+  `drift`/`missing` 不给正文、只附一行净化说明；`binary` 只报元数据。
+
+### C.3 loop 集成与不变量
+
+- `AgentLoop(..., memory=None)`：默认 `None` = 完全原行为；有 `memory` 时：
+  - 非记忆工具结果交 `memory.handle_tool_result()`；记忆工具（`memory.tool_names`）结果
+    原样回灌、不再二次外置，但受**每步** `memory.step_budget_tokens`（默认 2048）封顶：
+    超出预算的结果替换为 `STEP_BUDGET_NOTICE`（固定提示文本）；
+  - 钩子异常双保险：`handle_tool_result` 内部 catch-all + loop 外层 catch-all → 均回原文；
+  - `LoopStep` 追加 `stored / inline / fallback` 三个计数（默认 0，旧构造不变）；
+- 写作只经 `Session.attribute()`：继承 P9 停写位、降级事件、`rev` 只在内容真变时 +1；
+  同 `kind` + 同内容 + 默认摘要 ↗ `e_dup`（`changed=False`，不 +rev）；
+- **零 schema 变更**：`E` 叶子四元组 + `write_atom()` 内容寻址已承载工作流产物；
+- **前缀稳定（I1）**：查询结果 / 回执只进入下一步的新 turn（尾部追加），不触碰 F/R 前缀；
+  摄取只在下一个边界经 `T7` 事件索引反映进 F；
+- 预置主题守卫：`assert_writable_lines(lines)` 拒绝任何含 `T 工作流上下文` 的增量；
+  组件工具 `mem_write` 与 MCP `memory_write` 都调用它；
+- MCP 新增两个只读 tool：`memory_query(path?, query?, max_tokens)` / `memory_fetch(sha16, offset?, max_tokens)`；
+  只读连接（`read_only=True`），库不存在 → 空结果且不建库。
+
+### C.4 已知边界
+
+- 无 `atom_dir` 的存储（如纯内存 `MemoryStore`）不做工作流产物持久化：`ingest_artifact` 抛
+  `StoreError`，loop 侧 fail-open 回原文；只读查询仍可用；
+- 二进制产物可存、可校验，但 `mem_fetch` 不回正文（`status=binary`）；
+- 语义归因仍由模型给出（A1）；确定性摄取只用于工作流产物且只写预留主题；
+- 本组件不新增模型档位或独立 LLM 调用；每次查 / 取多一次既有工具往返（计入 `max_steps`）。

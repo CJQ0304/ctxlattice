@@ -15,6 +15,8 @@ MCP 协议上、起一个 stdio 服务"这一步需要它。所以：
 from __future__ import annotations
 
 from .tools import memory_assemble as _memory_assemble
+from .tools import memory_fetch as _memory_fetch
+from .tools import memory_query as _memory_query
 from .tools import memory_write as _memory_write
 from .tools import trace_query as _trace_query
 
@@ -76,8 +78,36 @@ def build_server(db_path: str, store_id: str = "default"):
 
         返回 {"session_id", "store_id", "changed"}；changed=False 表示这批增量与
         库里已有内容等价（重复或 no-op），不算失败。增量格式错会直接报错。
+        预留主题「工作流上下文」只由确定性摄取写入：写它的 T 行会被拒绝。
         """
         return _memory_write(db_path, store_id, lines)
+
+    @server.tool()
+    def memory_query(path: str | None = None, query: str | None = None,
+                     max_tokens: int = 1024) -> dict:
+        """只读查三层键树（T 事物 → P 目的 → R 要求 / E 事件）：无参 = 骨架；
+        path="T4" 看目的；path="T4/P4.1" 看叶子；query="关键词" 搜索（只匹配名字/摘要/正文）。
+
+        返回 {"text", "level", "path", "query", "rev", "hits", "truncated",
+        "shown_lines", "total_lines", "token_count", "store_writable", "degrade_reason"}。
+        只读：不写库、不建库（库不存在时 text 说明尚无记忆）。输出有 token 上限；
+        被截断时 text 末尾有 "[mem] truncated: ..." 提示，可按提示缩小查询范围。
+        参数非法（path 不存在、path 与 query 同时给、max_tokens < 128）会报错。
+        """
+        return _memory_query(db_path, store_id, path=path, query=query,
+                             max_tokens=max_tokens)
+
+    @server.tool()
+    def memory_fetch(sha16: str, offset: int = 0, max_tokens: int = 1024) -> dict:
+        """按 16 位 sha16（回执或 E 行里的指纹）只读取回 E 节点原文并校验哈希。
+
+        返回 {"sha256", "status", "summary", "bytes", "text", "offset", "next_offset",
+        "truncated", "token_count", "store_writable", "degrade_reason"}；
+        status ∈ {ok, binary, drift, missing, not_found}。drift 表示原文与登记指纹不符
+        （此时不给正文）；被截断时按 next_offset 继续取。只读。
+        """
+        return _memory_fetch(db_path, store_id, sha16, offset=offset,
+                             max_tokens=max_tokens)
 
     @server.tool()
     def memory_assemble(user_text: str) -> dict:
