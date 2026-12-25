@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """``python -m mcp_server --db <path> --store <id>``。
 
-只做参数解析与启动；三个 tool 的实现与协议注册都在 ``mcp_server`` 包里。
+只做参数解析与启动；五个 tool 的实现与协议注册都在 ``mcp_server`` 包里。
 参数用显式开关而不是位置参数：起服务时敲错一个路径的代价是"服务起在别处"，
 而 stdio 服务起错之后**没有任何输出**，看不出错在哪。
 
@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="python -m mcp_server",
-        description="把 ctxlattice 的三个 tool 挂到一个 MCP stdio 服务上。")
+        description="把 ctxlattice 的五个 tool 挂到一个 MCP stdio 服务上。")
     parser.add_argument("--db", required=True, help="SQLite 库文件路径（不存在则新建）")
     parser.add_argument("--store", default="default",
                         help="store_id（键树的作用域根），默认 default")

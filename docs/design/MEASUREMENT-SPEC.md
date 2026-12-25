@@ -89,6 +89,8 @@ bench/results/<yyyy-mm-dd>-<label>/
 
 `summary.json` 的字段名固定，供 CI 与外部比对。改字段名 = 改口径 = 需要重新确认。
 
+> **离线 harness 与真实 API 评估分开**：上面是离线 `python -m ctxlattice.bench` 的固定输出形状。真实模型双臂评估用 `bench/real_api_eval.py`（A 臂=完整历史原文、B 臂=本地确定性结构摘要进入上下文 + 原文全文写入 ctx 键树；压缩器 `bench/ast_digest.py` 零模型、零 token），逐轮按 provider 返回的 `usage` 记录真实 `prompt_tokens` / `cached_tokens` / `completion_tokens` 与费用，输出到 `bench/results/<yyyy-mm-dd>-real-api-*/<model>.json`，报告见 `bench/REAL-API-AST-REPORT.md`。它同样遵守 §3 的三层计费口径与 §8 的禁止声称项，但属于 **live 实跑**：代码/任务/模型均为本次实测，结果不与离线回放混表；报告中必须声明模型、参数、预算、两臂指令差异与未覆盖范围。
+
 ## 8. 明确不允许声称的结论
 
 1. 不许把"少发了 token"直接说成"省了钱"（不含缓存项时）；

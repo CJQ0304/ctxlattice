@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """MCP 服务端（**可选额外包**）。
 
-核心 SDK 与 ``mcp_server.tools`` 都不需要 ``mcp`` 包 —— 只有"把这三个 tool 挂到
+核心 SDK 与 ``mcp_server.tools`` 都不需要 ``mcp`` 包 —— 只有"把这五个 tool 挂到
 MCP 协议上、起一个 stdio 服务"这一步需要它。所以：
 
 * ``tools.py`` 是纯函数，离线可测；
@@ -24,7 +24,7 @@ from .tools import trace_query as _trace_query
 MISSING_MCP_HINT = (
     "MCP 服务端需要可选依赖 mcp。请安装：pip install 'ctxlattice[mcp]'"
     "（或 pip install 'mcp>=1.0'）。"
-    "注意：核心 SDK 与 mcp_server.tools 里的三个纯函数**不需要**它 —— "
+    "注意：核心 SDK 与 mcp_server.tools 里的五个纯函数**不需要**它 —— "
     "只有把工具挂到 MCP 协议上时才需要。"
 )
 
@@ -41,7 +41,7 @@ def _import_fastmcp():
 def mcp_available() -> bool:
     """可选依赖在不在。给 ``__main__`` 用：**先判依赖，再解析参数**。
 
-    不调 ``build_server()`` 来试探：那会连带把三个 tool 注册一遍，而"依赖在不在"
+    不调 ``build_server()`` 来试探：那会连带把五个 tool 注册一遍，而"依赖在不在"
     这个问题不该有副作用。
     """
     try:
@@ -52,9 +52,9 @@ def mcp_available() -> bool:
 
 
 def build_server(db_path: str, store_id: str = "default"):
-    """构造一个只挂三个 tool 的 MCP 服务端（未安装 ``mcp`` 时抛 ImportError）。
+    """构造一个只挂五个 tool 的 MCP 服务端（未安装 ``mcp`` 时抛 ImportError）。
 
-    三个 tool 的**描述**是接口的一部分，尤其是 ``memory_assemble`` 那一句
+    五个 tool 的**描述**是接口的一部分，尤其是 ``memory_assemble`` 那一句
     "会产生一轮、有副作用"：模型按描述决定要不要重试，描述漏了它就会把
     transcript 刷长。
 

@@ -135,12 +135,13 @@ A7 的四个实例**全都不报错**，靠人工 review 抓本来就不现实�
 
 ```
 ctxlattice/                                  # 仓库根
-├── pyproject.toml                           # 无强制第三方依赖；extras: [bench]=tiktoken
+├── pyproject.toml                           # 无强制第三方依赖；extras: [bench]=tiktoken, [mcp]=mcp
 ├── README.md
+├── LICENSE
 ├── ctxlattice/
 │   ├── __init__.py                          # 公开面：只 re-export，无逻辑
 │   ├── errors.py                            # 异常层级（全部内部，边界处捕获）
-│   ├── model.py                             # 不可变数据模型（Turn/Payload/Plan/...）
+│   ├── model.py                             # 不可变数据模型（Turn/Payload/Plan/Span/...）
 │   ├── policy.py                            # Policy 参数 + 校验 + 边界判定
 │   ├── clock.py                             # ClockPort / SystemClock / LogicalClock
 │   ├── tokens.py                            # TokenCounter：精确(tiktoken) / 估算
@@ -153,46 +154,67 @@ ctxlattice/                                  # 仓库根
 │   ├── freeze.py                            # 冻结块构建（仅在边界调用）
 │   ├── assembler.py                         # ★ 核心：纯函数装配
 │   ├── compaction.py                        # 边界执行器（事务性重冻结）
-│   ├── events.py                            # 事件节点登记 / 取回 / 三态校验
+│   ├── events.py                            # 事件节点登记 / 取回 / 三态校验 / 按 sha 取回
 │   ├── degrade.py                           # fail-open 机制与降级事件
 │   ├── session.py                           # 编排：send/observe/attribute + 状态机
 │   ├── arms.py                              # ArmProtocol / BaselineArm / LatticeArm
-│   ├── cli.py                               # [可延期] 只读调试 CLI
+│   ├── loop.py                              # AgentLoop：工具循环 + 三重预算（步数/逻辑钟/token）
+│   ├── memory.py                            # MemoryComponent：工作流产物确定性摄取 + 记忆工具
+│   ├── query.py                             # 三层键树只读查询（query_tree / fetch_event）
+│   ├── span.py                              # 轨迹层 Recorder / SpanHandle（只写不判）
 │   ├── prompts/system.md                    # S 段默认文本（按 sha 钉住）
 │   └── bench/
 │       ├── __init__.py
+│       ├── __main__.py                      # python -m ctxlattice.bench 入口
 │       ├── transcripts.py                   # JSONL + meta.json 读取与哈希
 │       ├── metrics.py                       # 计费三层口径（严格照 MEASUREMENT-SPEC §3）
 │       └── harness.py                       # 跑臂、出 report.md / turns.csv / summary.json
+├── mcp_server/                              # 可选 MCP 适配（仅 build_server 需要 mcp 包）
+│   ├── __init__.py                          # build_server：五个 tool 注册
+│   ├── __main__.py                          # python -m mcp_server --db … --store …
+│   └── tools.py                             # 五个 tool 的纯函数实现（离线可测）
 ├── bench/
+│   ├── workflow.py                          # 记忆组件合成工作流两臂对照
+│   ├── realtime_eval.py                     # 实时压缩（入口压缩）评估
+│   ├── real_api_eval.py                     # 真实 API 双臂 20 轮（A=全历史 / B=摘要进上下文+原文入键树）
+│   ├── ast_digest.py                        # 本地确定性 C++ 结构摘要（AST 压缩器，零模型零 token）
+│   ├── test_ast_digest.py                   # 摘要器自检（确定性/函数体省略/签名保留）
 │   ├── transcripts/{good,bad,none}-*.jsonl + *.meta.json
-│   └── results/<yyyy-mm-dd>-<label>/{report.md,turns.csv,summary.json}
-├── tests/
+│   ├── results/<yyyy-mm-dd>-<label>/        # 离线 bench 固定形状输出 + 真实 API 结果
+│   ├── RESULTS.md / CONCLUSION.md / TEST-REPORT.md
+│   └── REAL-API-AST-REPORT.md               # 真实 API 双臂实测报告（现行）
+├── tools/
+│   └── check_doc.py                         # 文档自检：裸 § / 围栏平衡 / 公式命中可归类
+├── tests/                                   # 35 个测试文件 / 284 个用例
 │   ├── test_prefix_stability.py             # ★ 最高价值测试：非边界轮 payload 逐字节前缀扩张
-│   ├── test_no_false_boundary.py            # ★ A7 退化否证：边界数 == 1+floor((L-1)/N)，不许等于 L
 │   ├── test_determinism.py                  # 同输入两次 → 字节相同
-│   ├── test_failopen.py                     # 注入 6 类故障，断言 send() 不抛
-│   ├── test_import_graph.py                 # A6 可断言：静态扫 import，禁 assembler→store/clock/os/time/random
-│   ├── test_freeze.py                       # tier 顺序、牺牲顺序、钉住溢出中止
-│   ├── test_relevance.py                    # 选取结果与输入顺序无关、无浮点
-│   ├── test_store.py                        # 快照一致性 / 原子提交 / 只追加 / 轮次无洞断言
-│   └── test_arms_parity.py                  # 两臂 S 段逐字节相同、差异仅在历史段
+│   ├── test_failopen.py                     # 故障注入：send() 不抛
+│   ├── test_dependency_discipline.py        # A6：AST 扫 import 图（含传递闭包与正控）
+│   ├── test_memory_query.py                 # 键树只读查询 / fetch 分页与失败矩阵
+│   ├── test_memory_ingest.py                # 工作流产物确定性摄取、预留主题守卫
+│   ├── test_memory_loop.py                  # AgentLoop + memory 集成 / step 预算封顶
+│   ├── test_memory_mcp.py                   # MCP 记忆工具的端到端行为
+│   ├── test_loop_budget.py                  # 三重预算与工具结果回灌
+│   ├── test_span_*.py                       # 轨迹层：迁移/树/过滤/OTLP/回放/只写不判
+│   ├── test_readme_example.py               # README 示例逐字可执行
+│   └── …（其余存储/装配/冲突/归并/度量用例）
 └── docs/design/
     ├── ARCHITECTURE.md                      # 本文
     ├── MEASUREMENT-SPEC.md                  # 验收口径（已有）
     ├── TRANSCRIPT-FORMAT.md                 # 验收口径（已有）
+    ├── SCHEMA.md                            # 别名 → STORE-SCHEMA.md
     └── STORE-SCHEMA.md                      # 存储层（schema 契约）
 ```
 
-**文件数**：核心 18 个（`cli.py` 可延期）+ bench 3 个 + `__init__` 1 个 = 22。
-按职责归为 6 层 12 个模块。
+**文件数**：核心包 `ctxlattice/` 23 个 `.py`（`__init__.py` + 22 个模块）与内置 `bench/` 子包 5 个文件；可选 `mcp_server/` 3 个文件；仓库级 `bench/` 5 个脚本 + `tools/check_doc.py`；测试 35 个文件 / 284 个用例（`python -m unittest discover -s tests`）。
 
 ### 3.2 分层与依赖方向
 
 ```mermaid
 graph TD
     subgraph L4["L4 外围"]
-        CLI[cli.py]
+        LOOP[loop.py]
+        MCP["mcp_server/tools.py"]
         HARNESS["bench/harness.py"]
         METRICS["bench/metrics.py"]
         TX["bench/transcripts.py"]
@@ -202,6 +224,9 @@ graph TD
         SESSION[session.py]
         COMPACT[compaction.py]
         DEGRADE[degrade.py]
+        MEMORY[memory.py]
+        QUERY[query.py]
+        SPAN[span.py]
     end
     subgraph L2["L2 装配与领域"]
         ASM["assembler.py ★"]
@@ -228,13 +253,26 @@ graph TD
     HARNESS --> ARMS
     HARNESS --> METRICS
     HARNESS --> TX
-    CLI --> SESSION
+    LOOP --> SESSION
+    LOOP --> MEMORY
+    MCP --> SESSION
+    MCP --> LOOP
+    MCP --> MEMORY
+    MCP --> QUERY
+    MCP --> SPAN
     ARMS --> SESSION
     SESSION --> COMPACT
     SESSION --> DEGRADE
     SESSION --> ASM
     COMPACT --> FREEZE
     COMPACT --> ATTR
+    MEMORY --> SESSION
+    MEMORY --> QUERY
+    QUERY --> EVENTS
+    QUERY --> RENDER
+    QUERY --> PORT
+    SPAN --> PORT
+    SPAN --> CLOCK
     FREEZE --> REL
     FREEZE --> RENDER
     ASM --> RENDER
@@ -251,6 +289,7 @@ graph TD
     POLICY --> MODEL
     TOKENS --> TEXT
     MODEL --> ERR
+```
 ```
 
 **依赖规则（已由 `tests/test_dependency_discipline.py` 强制；它按 AST 建 import 图，含传递闭包与正控）**：
@@ -270,6 +309,18 @@ graph TD
 3. 只有 `render.py` 与 `assembler.py` 有权生成 payload 字节；其余模块只产出结构化片段。
 4. `store_sqlite.py` 是唯一 import `sqlite3` 的文件；`tokens.py` 是唯一 import `tiktoken` 的文件（且在 `try/except ImportError` 之后）。
 5. `bench/` 可以 import 任何层；任何层都不得 import `bench/`。
+
+### 3.3 增量模块口径（工具循环 / 轨迹层 / 记忆组件 / MCP / bench）
+
+> 下列模块是 §3.1 文件树里对早期版本的增量；细节口径见各自章节与测试，本节只给归属与硬约束。
+
+| 模块 | 职责 | 关键约束 | 细节 |
+|---|---|---|---|
+| `loop.py` | `AgentLoop`：模型 ↔ 工具往返；每个工具结果作为**下一步的 U 段**回灌（行首固定 `[tool:<name>]`） | 三重预算（`max_steps` / `max_ticks` 逻辑钟 / `max_tokens`）独立判定；`memory=None` 完全原行为；挂 `memory` 时非记忆工具结果交 `handle_tool_result()`，记忆工具结果受每步 `step_budget_tokens` 封顶；钩子异常 fail-open | README「轨迹层与工具循环」「记忆组件」；`tests/test_loop_budget.py`、`test_memory_loop.py` |
+| `span.py` | `Recorder` / `SpanHandle`：把会话轨迹写成 `span` 表（第 12 张表），嵌套由 `parent_id` 表达 | 只写不判：不进 `rev`、不进 plan 有效性判定、不进 `event`、不进 `snapshot()`；记录器只读宿主钟、不推进 tick（A7 时钟版）；`attrs` 开放集 + OTLP 投影；v1 库可迁移 | STORE-SCHEMA「三之三」；`tests/test_span_*.py` |
+| `memory.py` + `query.py` | `MemoryComponent` 把工作流产物确定性写进 `T 工作流上下文 → P <kind> → E`，原文存 `<db>.atoms/<sha16>`；超阈值工具结果只留一行回执；`query_tree` / `fetch_event` 提供**只读、有界、确定性**的键树查询与原文取回 | **零 schema 变更**（复用 E 叶与 `write_atom`）；只经 `Session.attribute()` 写；预留主题守卫；写入/查询失败 fail-open；输出硬截断并带页脚；`max_tokens` 下限 `MIN_QUERY_TOKENS=128` | 附录 C；`tests/test_memory_*.py` |
+| `mcp_server/` | 可选 MCP stdio 适配；五个 tool：`memory_write` / `memory_assemble` / `memory_query` / `memory_fetch` / `trace_query` | `tools.py` 纯函数不依赖 `mcp` 包；进程内按 `(库, store_id)` 复用长驻 `Session`，使 P9 停写位跨调用有效；只读 tool 用 `read_only=True` 连接（不迁移、不建库） | README 末段；`tests/test_mcp_tools.py`、`test_memory_mcp.py` |
+| `bench/*.py` + `ast_digest.py` | 离线 harness（固定形状输出）与真实 API 双臂评估：A=全历史原文，B=本地确定性 C++ 结构摘要进入上下文 + 原文全文入 ctx 键树 | `ast_digest` 仅标准库、逐字节确定；真实 API 脚本 key 只从 `CTX_API_KEY` 环境变量读取、不落盘；live 结果单独成表，不与离线回放混算 | MEASUREMENT-SPEC §7；`bench/test_ast_digest.py`；`bench/REAL-API-AST-REPORT.md` |
 
 ---
 
@@ -2479,6 +2530,9 @@ I16 压缩/边界不改变 rev（rev 只由键树内容变化驱动）；写 pla
 | 归因（attribution） | 调用方给出的 T/P/R/E 增量；SDK 只校验+持久化 |
 | 事件节点（E） | 压不动的整块素材：只存摘要+指针+字节数+哈希，原文不进库 |
 | 反膨胀 | 短会话下存储比原文更长；本 SDK 在 `L < 2N` 时同样更贵 |
+| 记忆组件（`MemoryComponent`） | 把工具结果 / 文件读取 / 子代理返回等工作流产物确定性写入键树预留子树、并把超阈值结果外置为回执的组件 |
+| 回执（receipt） | 工具结果被外置后留在 U 段的一行固定格式文本：`stored sha256=<16hex> path=… bytes=…`，并给出 `read: mem_fetch sha256=…` 的取回提示 |
+| 归档摘要 | 进入主上下文的历史轮摘要（`real_api_eval.py` 的 B 臂用 `bench/ast_digest.py` 本地生成）；原文全文仍在键树与 `<db>.atoms/` 中可 `mem_fetch` 取回 |
 
 ## 附录 C：记忆组件（MemoryComponent / query）
 
@@ -2491,8 +2545,8 @@ AI 工作流产生的上下文（工具结果、文件读取、子计划、子�
 
 | 入口 | 行为 |
 |---|---|
-| `MemoryComponent.ingest_artifact(kind, content, summary=None, tag=None)` | 内容 → `write_atom()` 写 `<db>.atoms/<sha16>`；生成 `E 摘要 | src | bytes | sha256` 行经 `Session.attribute()` 写进预留子树 `T 工作流上下文 → P <kind> → E` |
-| `MemoryComponent.handle_tool_result(tool, args, result)` | 工具结果 UTF-8 字节 ≤ `inline_threshold`（默认 256）→ 原文；否则外置为一行回执 `stored sha256=<16hex> path=T…/P… bytes=<n> | read: mem_fetch sha256=<16hex>`；任何失败 fail-open 回原文（`ToolResultText.fallback=True`） |
+| `MemoryComponent.ingest_artifact(kind, content, summary=None, tag=None)` | 内容 → `write_atom()` 写 `<db>.atoms/<sha16>`；生成 `E 摘要 \| src \| bytes \| sha256` 行经 `Session.attribute()` 写进预留子树 `T 工作流上下文 → P <kind> → E` |
+| `MemoryComponent.handle_tool_result(tool, args, result)` | 工具结果 UTF-8 字节 ≤ `inline_threshold`（默认 256）→ 原文；否则外置为一行回执 `stored sha256=<16hex> path=T…/P… bytes=<n>；read: mem_fetch sha256=<16hex>`；任何失败 fail-open 回原文（`ToolResultText.fallback=True`） |
 | `MemoryComponent.query(path=…, query=…, max_tokens=…)` / `fetch(sha16, offset=…, max_tokens=…)` | 委托 `ctxlattice.query.query_tree / fetch_event`：**只读**（只 `store.snapshot()` + 原子读）、确定性、有界 |
 | `MemoryComponent.tools()` | `mem_query` / `mem_fetch` / `mem_write` 三个 `Callable[[str], str]`（入参 JSON 文本）；`mem_write` 拒绝写预留主题 |
 | `MemoryComponent.remember(lines)` | 语义归因，委托 `Session.attribute()` |

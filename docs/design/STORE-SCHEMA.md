@@ -32,6 +32,8 @@
 
 第 12 张 `span` 同样是契约逼出来的（轨迹层的 `put_span` / `close_span` / `read_spans`），但它与前 11 张表的关系是**旁路**：只写不判——不进 `rev`、不进 `plans` 的有效性判定、不进 `event`、不进 `snapshot()`。轨迹是审计，不是控制流（见第三节的 `span` 与三之三的读写契约）。
 
+**记忆组件也不新增表**：工作流产物（工具结果 / 文件读取 / 子代理返回等）经 `MemoryComponent.ingest_artifact()` 写成预留子树 `T 工作流上下文 → P <kind> → E` 的既有 `leaf` 行，摘要进 `E` 行、原文进 `<库>.atoms/<sha16>` 旁路文件；只读查询（`query_tree` / `fetch_event`）只走 `snapshot()` 与文件读取。因此本轮实现在 schema 层面保持 v2 / 12 张表不变（口径见 ARCHITECTURE.md 附录 C）。
+
 **刻意不建的**：`atom`（内嵌原文副本）——副本路径由 `sha16` 完全决定（`<库>.atoms/<sha16>`），建表只会多一份会与文件系统不一致的真相；`tag` 字典表——标记按格式允许自由文本，字典表会把合法数据判成非法；变更历史表——本期不承诺审计链，见第九节；`stats` 表——`SessionStats` 全部可从 `turn`/`event`/`measure`/`plans` 现算（见 `v_session_stats`），落冗余列必然漂。
 
 ---

@@ -210,11 +210,13 @@ session.close()
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/design/ARCHITECTURE.md`](docs/design/ARCHITECTURE.md) | 架构、API 签名、失败矩阵、不变量 |
-| [`docs/design/MEASUREMENT-SPEC.md`](docs/design/MEASUREMENT-SPEC.md) | 计费三层口径、反例要求、禁止的结论 |
-| [`docs/design/SCHEMA.md`](docs/design/SCHEMA.md) | SQLite DDL、事务边界、并发模型 |
-| [`docs/design/STORE-SCHEMA.md`](docs/design/STORE-SCHEMA.md) | 表结构与列的逐条口径、P1–P10 存储侧不变量 |
+| [`docs/design/ARCHITECTURE.md`](docs/design/ARCHITECTURE.md) | 架构、API 签名、失败矩阵、不变量；文件树、分层依赖与增量模块口径（§3）；记忆组件附录 C |
+| [`docs/design/MEASUREMENT-SPEC.md`](docs/design/MEASUREMENT-SPEC.md) | 计费三层口径、反例要求、禁止的结论；离线 harness 与真实 API 评估的分界（§7） |
+| [`docs/design/STORE-SCHEMA.md`](docs/design/STORE-SCHEMA.md) | SQLite DDL、事务边界、并发模型、逐表口径、P1–P10 存储侧不变量（`SCHEMA.md` 仅作路径别名） |
 | [`docs/design/TRANSCRIPT-FORMAT.md`](docs/design/TRANSCRIPT-FORMAT.md) | bench 输入格式（只放对话，不放装配指令） |
+| [`bench/REAL-API-AST-REPORT.md`](bench/REAL-API-AST-REPORT.md) | 真实 API 双臂 20 轮实测报告（3 模型；AST 确定性摘要，无输出截断） |
+| [`bench/CONCLUSION.md`](bench/CONCLUSION.md) | 离线复测结论（含 2026-12-25 真实 API 小节） |
+| [`bench/TEST-REPORT.md`](bench/TEST-REPORT.md) | 测试与自检报告 |
 
 ## 许可
 
