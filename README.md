@@ -106,6 +106,10 @@ python -m ctxlattice.bench -h                 # 全部开关
 口径与禁止声称的结论见 [`docs/design/MEASUREMENT-SPEC.md`](docs/design/MEASUREMENT-SPEC.md)。
 现行复测结论见 [`bench/CONCLUSION.md`](bench/CONCLUSION.md)；真实 API 双臂实测报告见 [`bench/REAL-API-AST-REPORT.md`](bench/REAL-API-AST-REPORT.md)；历史基线结果见 [`bench/results/`](bench/results/)。
 
+> 最新真实 API 实测（2026-12-25，3 模型 × 20 轮递进 C++ 任务，`max_tokens=32768` 无输出截断）：
+> 本地 AST 结构摘要 B 臂相对全历史 A 臂，费用 **−29.9%（1214）/ −53.2%（qwen）/ −75.2%（kimi）**，
+> 主输入 token **−47.2% / −75.3% / −87.0%**。成本分解、控制变量限制见报告。
+
 ## 轨迹层与工具循环
 
 除装配之外，SDK 还能把一次会话的**轨迹**记成 `span` 表（schema 的第 12 张表）：一行
