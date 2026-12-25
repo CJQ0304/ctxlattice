@@ -1,0 +1,8 @@
+[21:22:04.540][INFO][w1] task=payload-5 result=ok:payload-5:25
+[21:22:04.601][INFO][w1] task=payload-6 result=ok:payload-6:36
+[21:22:04.673][INFO][w1] task=payload-7 result=ok:payload-7:49
+[21:22:04.754][INFO][w1] task=payload-8 result=ok:payload-8:64
+[21:22:04.845][INFO][w1] task=payload-9 result=ok:payload-9:81
+[21:22:04.946][INFO][w1] task=payload-10 result=ok:payload-10:100
+[21:22:05.057][INFO][w1] task=payload-11 result=ok:payload-11:121
+[21:22:05.089][INFO][w1] exit

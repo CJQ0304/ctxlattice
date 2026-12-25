@@ -1,0 +1,19 @@
+[21:22:04.086][INFO][coord] listening on 19000, tasks=100
+[21:22:04.086][WARN][coord] no alive worker, abort dispatch
+[21:22:04.187][WARN][coord] no alive worker, abort dispatch
+[21:22:04.288][WARN][coord] no alive worker, abort dispatch
+[21:22:04.389][WARN][coord] no alive worker, abort dispatch
+[21:22:04.488][INFO][coord] member registered: w1 127.0.0.1:19101
+[21:22:04.506][INFO][coord] member registered: w2 127.0.0.1:19102
+[21:22:04.540][INFO][coord] result task=100 val=ok:payload-5:25
+[21:22:04.601][INFO][coord] result task=100 val=ok:payload-6:36
+[21:22:04.673][INFO][coord] result task=100 val=ok:payload-7:49
+[21:22:04.754][INFO][coord] result task=100 val=ok:payload-8:64
+[21:22:04.845][INFO][coord] result task=100 val=ok:payload-9:81
+[21:22:04.895][INFO][coord] submit task=101 cmd=payload-5
+[21:22:04.946][INFO][coord] result task=101 val=ok:payload-10:100
+[21:22:04.955][INFO][coord] submit task=102 cmd=payload-3
+[21:22:04.991][INFO][coord] result task=102 val=ok:payload-5:25
+[21:22:05.022][INFO][coord] result task=102 val=ok:payload-3:9
+[21:22:05.023][WARN][coord] member removed (failed): w2
+[21:22:05.042][INFO][coord] shutdown complete

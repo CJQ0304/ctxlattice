@@ -1,0 +1,21 @@
+turn  1 done spent=0.2122 CNY A=## 本轮要点  1.  B=## 本轮改动要点  1
+turn  2 done spent=0.3759 CNY A=## 本轮要点  1.  B=## 本轮改动要点  1
+turn  3 done spent=0.5636 CNY A=## 本轮要点  1.  B=## 本轮改动要点  1
+turn  4 done spent=0.7775 CNY A=## 本轮要点  1.  B=## 本轮改动要点  1
+turn  5 done spent=0.9922 CNY A=## 本轮要点  1.  B=## 本轮改动要点  1
+turn  6 done spent=1.2487 CNY A=## 本轮要点  1.  B=
+turn  7 done spent=1.4990 CNY A=## 本轮要点  1.  B=
+turn  8 done spent=1.7473 CNY A=## 本轮要点  1.  B=
+turn  9 done spent=1.9683 CNY A=## 本轮要点  1.  B=
+turn 10 done spent=2.2264 CNY A= B=
+turn 11 done spent=2.4791 CNY A= B=
+turn 12 done spent=2.7323 CNY A= B=
+turn 13 done spent=2.9847 CNY A= B=
+turn 14 done spent=3.2378 CNY A=## 本轮要点  1.  B=
+turn 15 done spent=3.4964 CNY A= B=
+turn 16 done spent=3.7512 CNY A= B=
+turn 17 done spent=4.0066 CNY A= B=## 本轮改动要点  1
+turn 18 done spent=4.1383 CNY A=## 本轮要点  1.  B=## 本轮改动要点  1
+turn 19 done spent=4.4053 CNY A= B=
+turn 20 done spent=4.5721 CNY A=## 本轮要点  1.  B=## 本轮改动要点  1
+{"model": "glm-5.4", "spent_cny": 4.572084, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 116727, "completion_tokens": 69318, "cached_tokens": 104960, "total_tokens": 186045, "cost_cny": 2.24496, "tool_calls": 0}, "B": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 107526, "completion_tokens": 73071, "cached_tokens": 96512, "total_tokens": 180597, "cost_cny": 2.327124, "tool_calls": 0}}

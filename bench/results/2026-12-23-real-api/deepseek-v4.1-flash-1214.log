@@ -1,0 +1,21 @@
+turn  1 done spent=0.0315 CNY A=# 本轮改动要点  1. B=# 本轮改动要点  1.
+turn  2 done spent=0.0620 CNY A=# 本轮改动要点  1. B=我先取回上一轮的代码。 
+turn  3 done spent=0.0981 CNY A=# 本轮改动要点  1. B=我先取回上一轮的代码。 
+turn  4 done spent=0.1296 CNY A=# 本轮改动要点  1. B=我先取回上一轮的代码。 
+turn  5 done spent=0.1563 CNY A=# 本轮改动要点  1. B=我先取回上一轮的代码。 
+turn  6 done spent=0.1954 CNY A=# 本轮改动要点  1. B=我先取回上一轮的代码。 
+turn  7 done spent=0.2213 CNY A=# 本轮改动要点  1. B=我先取回上一轮的代码。 
+turn  8 done spent=0.2582 CNY A=# 本轮改动要点  1. B=我先取回上一轮的代码。 
+turn  9 done spent=0.2948 CNY A=# 本轮改动要点  1. B=我先取回上一轮的代码。 
+turn 10 done spent=0.3241 CNY A=# 本轮改动要点  1. B=我先取回上一轮的代码。 
+turn 11 done spent=0.3760 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+turn 12 done spent=0.4445 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+turn 13 done spent=0.5047 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+turn 14 done spent=0.5324 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+turn 15 done spent=0.6197 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+turn 16 done spent=0.6952 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+turn 17 done spent=0.7226 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+turn 18 done spent=0.7499 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+turn 19 done spent=0.8799 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+turn 20 done spent=0.9903 CNY A=# 本轮改动要点  1. B=我先取回上一轮的完整代码
+{"model": "deepseek-v4.1-flash-1214", "spent_cny": 0.990286, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 271630, "completion_tokens": 28913, "cached_tokens": 262528, "total_tokens": 300543, "cost_cny": 0.26001, "tool_calls": 0}, "B": {"turns_completed": 20, "api_calls": 94, "prompt_tokens": 986542, "completion_tokens": 38893, "cached_tokens": 792832, "total_tokens": 1025435, "cost_cny": 0.730276, "tool_calls": 125}}

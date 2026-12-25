@@ -1,0 +1,21 @@
+turn  1 done spent=0.0129 CNY A=# 最小分布式系统骨架  B=# 分布式系统最小骨架：
+turn  2 done spent=0.0296 CNY A=# 改动要点  1. * B=## 本轮改动要点  1
+turn  3 done spent=0.0411 CNY A=# 改动要点  1. * B=【第03轮记忆投影（已归
+turn  4 done spent=0.0547 CNY A=# 改动要点  1. * B=
+turn  5 done spent=0.0710 CNY A=# 改动要点  1. * B=根据第03轮和第04轮的
+turn  6 done spent=0.0846 CNY A=# 改动要点  1. * B=【第06轮记忆投影（已归
+turn  7 done spent=0.1021 CNY A=# 改动要点  1. * B=根据第05轮完整代码和第
+turn  8 done spent=0.1160 CNY A=# 改动要点  1. * B=【第08轮记忆投影（已归
+turn  9 done spent=0.1333 CNY A=# 改动要点  1. * B=根据第07轮完整代码和第
+turn 10 done spent=0.1447 CNY A=# 改动要点  1. * B=【第10轮记忆投影（已归
+turn 11 done spent=0.1705 CNY A=# 改动要点  1. * B=根据第09轮完整代码和第
+turn 12 done spent=0.1857 CNY A=# 改动要点  1. * B=【第12轮记忆投影（已归
+turn 13 done spent=0.2025 CNY A=# 改动要点  1. * B=【第13轮记忆投影（已归
+turn 14 done spent=0.2211 CNY A=# 改动要点  1. * B=【第14轮记忆投影（已归
+turn 15 done spent=0.2399 CNY A=# 改动要点  1. * B=【第15轮记忆投影（已归
+turn 16 done spent=0.2592 CNY A=# 改动要点  1. * B=【第16轮记忆投影（已归
+turn 17 done spent=0.2777 CNY A=# 改动要点  1. * B=【第17轮记忆投影（已归
+turn 18 done spent=0.2910 CNY A=# 改动要点  1. * B=【第18轮记忆投影（已归
+turn 19 done spent=0.3101 CNY A=我先梳理之前各轮代码中存 B=【第19轮记忆投影（已归
+turn 20 done spent=0.3305 CNY A=# README.md  B=【第20轮记忆投影（已归
+{"model": "qwen4-35b-a3b", "spent_cny": 0.330516, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 643464, "completion_tokens": 68048, "cached_tokens": 576256, "total_tokens": 711512, "cost_cny": 0.201724, "tool_calls": 0}, "B": {"turns_completed": 20, "api_calls": 107, "prompt_tokens": 2654034, "completion_tokens": 23062, "cached_tokens": 2600448, "total_tokens": 2677096, "cost_cny": 0.128794, "tool_calls": 88}}

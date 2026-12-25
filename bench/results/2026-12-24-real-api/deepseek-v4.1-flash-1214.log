@@ -1,0 +1,21 @@
+turn  1 done spent=0.0292 CNY A=# 本轮改动要点  1. B=# 第 1 轮：最小可编
+turn  2 done spent=0.0641 CNY A=# 本轮改动要点  1. B=# 第 2 轮：节点注册
+turn  3 done spent=0.0990 CNY A=# 本轮改动要点  1. B=# 第 3 轮：统一文本
+turn  4 done spent=0.1337 CNY A=# 本轮改动要点  1. B=# 第 4 轮：心跳与在
+turn  5 done spent=0.1565 CNY A=# 本轮改动要点  1. B=【第05轮记忆投影（已归
+turn  6 done spent=0.1948 CNY A=# 本轮改动要点  1. B=# 第 6 轮：任务队列
+turn  7 done spent=0.2143 CNY A=# 本轮改动要点  1. B=【第07轮记忆投影（已归
+turn  8 done spent=0.2361 CNY A=# 本轮改动要点  1. B=【第08轮记忆投影（已归
+turn  9 done spent=0.2551 CNY A=# 本轮改动要点  1. B=【第09轮记忆投影（已归
+turn 10 done spent=0.2870 CNY A=# 本轮改动要点  1. B=**改动要点** 1. 
+turn 11 done spent=0.3136 CNY A=# 本轮改动要点  1. B=【第11轮记忆投影（已归
+turn 12 done spent=0.3400 CNY A=# 本轮改动要点  1. B=【第12轮记忆投影（已归
+turn 13 done spent=0.3668 CNY A=# 本轮改动要点  1. B=【第13轮记忆投影（已归
+turn 14 done spent=0.3852 CNY A=# 本轮改动要点  1. B=【第14轮记忆投影（已归
+turn 15 done spent=0.4105 CNY A=# 本轮改动要点  1. B=【第15轮记忆投影（已归
+turn 16 done spent=0.4452 CNY A=# 本轮改动要点  1. B=【第16轮记忆投影（已归
+turn 17 done spent=0.4723 CNY A=# 本轮改动要点  1. B=【第17轮记忆投影（已归
+turn 18 done spent=0.4886 CNY A=# 本轮改动要点  1. B=【第18轮记忆投影（已归
+turn 19 done spent=0.5503 CNY A=# 本轮改动要点  1. B=**本轮改动要点** 1
+turn 20 done spent=0.5893 CNY A=# 本轮改动要点  1. B=**本轮改动要点** 1
+{"model": "deepseek-v4.1-flash-1214", "spent_cny": 0.589273, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 332278, "completion_tokens": 34856, "cached_tokens": 318656, "total_tokens": 367134, "cost_cny": 0.318837, "tool_calls": 0}, "B": {"turns_completed": 20, "api_calls": 55, "prompt_tokens": 961836, "completion_tokens": 21113, "cached_tokens": 929664, "total_tokens": 982949, "cost_cny": 0.270437, "tool_calls": 35}}

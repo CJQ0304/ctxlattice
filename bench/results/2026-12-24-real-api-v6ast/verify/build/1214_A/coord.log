@@ -1,0 +1,25 @@
+[21:22:00.243][INFO][coord] registered worker-1 @ 127.0.0.1:9101
+[21:22:00.244][INFO][coord] TASK req=1 id=t0 -> worker-1 (load=1 attempt=1)
+[21:22:00.248][INFO][coord] TASK req=2 id=t1 -> worker-1 (load=2 attempt=1)
+[21:22:00.253][INFO][coord] registered worker-2 @ 127.0.0.1:9102
+[21:22:00.837][INFO][coord] online members (2):
+[21:22:00.839][INFO][coord]   - worker-1 @ 127.0.0.1:9101 [ALIVE] (0s ago)
+[21:22:00.840][INFO][coord]   - worker-2 @ 127.0.0.1:9102 [ALIVE] (0s ago)
+[21:22:01.276][INFO][coord] TASK req=4 id=c3 -> worker-2 (load=1 attempt=1)
+[21:22:01.280][INFO][coord] RESULT req=4 id=c3 val=len=8
+[21:22:01.841][INFO][coord] online members (2):
+[21:22:01.842][INFO][coord]   - worker-1 @ 127.0.0.1:9101 [ALIVE] (0s ago)
+[21:22:01.843][INFO][coord]   - worker-2 @ 127.0.0.1:9102 [ALIVE] (0s ago)
+[21:22:02.844][INFO][coord] online members (2):
+[21:22:02.844][INFO][coord]   - worker-1 @ 127.0.0.1:9101 [ALIVE] (0s ago)
+[21:22:02.845][INFO][coord]   - worker-2 @ 127.0.0.1:9102 [ALIVE] (0s ago)
+[21:22:03.421][WARN][coord] member worker-1 marked FAILED
+[21:22:03.426][WARN][coord] requeue task t0 (attempt 2/3) from failed worker-1
+[21:22:03.427][WARN][coord] requeue task t1 (attempt 2/3) from failed worker-1
+[21:22:03.434][INFO][coord] member worker-1 removed
+[21:22:03.436][INFO][coord] TASK req=5 id=t1 -> worker-2 (load=1 attempt=3)
+[21:22:03.438][INFO][coord] TASK req=6 id=t0 -> worker-2 (load=2 attempt=3)
+[21:22:03.438][WARN][coord] member worker-2 marked FAILED
+[21:22:03.439][WARN][coord] task t1 FAILED after 4 attempts
+[21:22:03.439][WARN][coord] task t0 FAILED after 4 attempts
+[21:22:03.440][INFO][coord] member worker-2 removed

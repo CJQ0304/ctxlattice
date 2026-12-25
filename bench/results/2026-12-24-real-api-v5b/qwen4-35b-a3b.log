@@ -1,0 +1,21 @@
+turn  1 done spent=0.0117 CNY A=# 最小分布式系统骨架  B=# 第01轮 · 最小分
+turn  2 done spent=0.0261 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn  3 done spent=0.0404 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn  4 done spent=0.0560 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn  5 done spent=0.0712 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn  6 done spent=0.0879 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn  7 done spent=0.0986 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn  8 done spent=0.1122 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn  9 done spent=0.1236 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 10 done spent=0.1376 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 11 done spent=0.1548 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 12 done spent=0.1701 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 13 done spent=0.1850 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 14 done spent=0.2023 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 15 done spent=0.2200 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 16 done spent=0.2377 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 17 done spent=0.2540 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 18 done spent=0.2634 CNY A=# 改动要点  1. * B=## 改动要点  1. 
+turn 19 done spent=0.2879 CNY A=# 审查发现的主要问题  B=## 第19轮：全面审查
+turn 20 done spent=0.3024 CNY A=# README.md  B=## 第20轮改动要点 
+{"model": "qwen4-35b-a3b", "spent_cny": 0.302377, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 631096, "completion_tokens": 64841, "cached_tokens": 565504, "total_tokens": 695937, "cost_cny": 0.193167, "tool_calls": 0, "fetch_calls": 0}, "B": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 80588, "completion_tokens": 30761, "cached_tokens": 69376, "total_tokens": 111349, "cost_cny": 0.079699, "tool_calls": 0, "fetch_calls": 0, "compressor": {"calls": 20, "prompt_tokens": 34945, "cached_tokens": 0, "completion_tokens": 6473, "cost_cny": 0.029512}}}

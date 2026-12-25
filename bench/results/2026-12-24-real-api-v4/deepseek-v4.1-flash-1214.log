@@ -1,0 +1,21 @@
+turn  1 done spent=0.0339 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn  2 done spent=0.0642 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn  3 done spent=0.1042 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn  4 done spent=0.1388 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn  5 done spent=0.1720 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn  6 done spent=0.2070 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn  7 done spent=0.2364 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn  8 done spent=0.2718 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn  9 done spent=0.2999 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 10 done spent=0.3311 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 11 done spent=0.3676 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 12 done spent=0.4039 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 13 done spent=0.4400 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 14 done spent=0.4690 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 15 done spent=0.5075 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 16 done spent=0.5428 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 17 done spent=0.5732 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 18 done spent=0.5998 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 19 done spent=0.6670 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+turn 20 done spent=0.7232 CNY A=## 本轮改动要点  1 B=# 本轮改动要点  1.
+{"model": "deepseek-v4.1-flash-1214", "spent_cny": 0.723236, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 283668, "completion_tokens": 32039, "cached_tokens": 271296, "total_tokens": 315707, "cost_cny": 0.29191, "tool_calls": 0, "fetch_calls": 0}, "B": {"turns_completed": 20, "api_calls": 22, "prompt_tokens": 152166, "completion_tokens": 33687, "cached_tokens": 72704, "total_tokens": 185853, "cost_cny": 0.431327, "tool_calls": 4, "fetch_calls": 2}}

@@ -1,0 +1,21 @@
+turn  1 done spent=0.2315 CNY A=## 本轮要点  1.  B=
+turn  2 done spent=0.4198 CNY A=## 本轮改动要点  1 B=
+turn  3 done spent=0.6342 CNY A=## 本轮改动要点  1 B=## 本轮改动要点  1
+turn  4 done spent=0.8973 CNY A=## 本轮改动要点  1 B=
+turn  5 done spent=1.1416 CNY A= B=## 本轮改动要点  1
+turn  6 done spent=1.4037 CNY A= B=
+turn  7 done spent=1.6983 CNY A= B=## 本轮改动要点  1
+turn  8 done spent=1.9852 CNY A= B=## 本轮改动要点  1
+turn  9 done spent=2.2573 CNY A=## 本轮改动要点  1 B=## 本轮改动要点  1
+turn 10 done spent=2.4991 CNY A=## 本轮改动要点  1 B=## 本轮改动要点  1
+turn 11 done spent=2.8323 CNY A=## 本轮改动要点  1 B=## 本轮改动要点  1
+turn 12 done spent=3.1452 CNY A=## 本轮改动要点  1 B=## 本轮改动要点  1
+turn 13 done spent=3.5192 CNY A= B=## 本轮改动要点  1
+turn 14 done spent=3.7886 CNY A=## 本轮改动要点  1 B=【第14轮记忆投影（已归
+turn 15 done spent=4.1461 CNY A= B=【第15轮记忆投影（已归
+turn 16 done spent=4.6404 CNY A=## 本轮改动要点  1 B=## 本轮改动要点  1
+turn 17 done spent=4.9245 CNY A=## 本轮改动要点  1 B=【第17轮记忆投影（已归
+turn 18 done spent=5.2457 CNY A=## 本轮改动要点  1 B=## 本轮改动要点  1
+turn 19 done spent=5.6115 CNY A= B=
+turn 20 done spent=5.9864 CNY A=## 本轮改动要点  1 B=## 本轮改动要点  1
+{"model": "glm-5.4", "spent_cny": 5.986436, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 137051, "completion_tokens": 67333, "cached_tokens": 122624, "total_tokens": 204384, "cost_cny": 2.245988, "tool_calls": 0}, "B": {"turns_completed": 20, "api_calls": 59, "prompt_tokens": 761068, "completion_tokens": 72208, "cached_tokens": 728320, "total_tokens": 833276, "cost_cny": 3.740448, "tool_calls": 56}}

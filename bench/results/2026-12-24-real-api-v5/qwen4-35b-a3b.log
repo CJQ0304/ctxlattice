@@ -1,0 +1,21 @@
+turn  1 done spent=0.0173 CNY A=# 最小分布式系统骨架  B=# 最小分布式系统骨架（
+turn  2 done spent=0.0270 CNY A=## 改动要点  1.  B=## 改动要点  1. 
+turn  3 done spent=0.0397 CNY A=## 改动要点  1.  B=# 第03轮改动：统一文
+turn  4 done spent=0.0475 CNY A=## 改动要点  1.  B=工作记忆摘要（第04轮）
+turn  5 done spent=0.0554 CNY A=## 改动要点  1.  B=## 第05轮改动要点 
+turn  6 done spent=0.0668 CNY A=## 改动要点  1.  B=# 第06轮：任务队列与
+turn  7 done spent=0.0764 CNY A=## 改动要点  1.  B=第07轮：Worker 
+turn  8 done spent=0.0867 CNY A=## 改动要点  1.  B=第08轮：任务状态表与查
+turn  9 done spent=0.0958 CNY A=## 改动要点  1.  B=第09轮：轮询负载均衡 
+turn 10 done spent=0.1028 CNY A=## 改动要点  1.  B=第10轮：任务重试机制 
+turn 11 done spent=0.1185 CNY A=## 改动要点  1.  B=第10轮：多线程并发服务
+turn 12 done spent=0.1340 CNY A=## 改动要点  1.  B=第12轮：线程安全保护 
+turn 13 done spent=0.1452 CNY A=## 改动要点  1.  B=第13轮：优雅退出机制 
+turn 14 done spent=0.1556 CNY A=## 改动要点  1.  B=第14轮：基础日志系统 
+turn 15 done spent=0.1705 CNY A=## 改动要点  1.  B=第15轮：客户端命令行入
+turn 16 done spent=0.1854 CNY A=## 改动要点  1.  B=第16轮：错误处理增强 
+turn 17 done spent=0.1965 CNY A=## 改动要点  1.  B=第17轮：故障注入演示 
+turn 18 done spent=0.2017 CNY A=## 改动要点  1.  B=第18轮：构建脚本  新
+turn 19 done spent=0.2255 CNY A=## 修复的问题清单   B=第19轮：编译错误修复与
+turn 20 done spent=0.2356 CNY A=## 最终文件清单  ` B=第19轮：README 
+{"model": "qwen4-35b-a3b", "spent_cny": 0.23558, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 446936, "completion_tokens": 47707, "cached_tokens": 397312, "total_tokens": 494643, "cost_cny": 0.142292, "tool_calls": 0, "fetch_calls": 0}, "B": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 72377, "completion_tokens": 25939, "cached_tokens": 63744, "total_tokens": 98316, "cost_cny": 0.06698, "tool_calls": 0, "fetch_calls": 0, "compressor": {"calls": 20, "prompt_tokens": 30123, "cached_tokens": 0, "completion_tokens": 5940, "cost_cny": 0.026305}}}

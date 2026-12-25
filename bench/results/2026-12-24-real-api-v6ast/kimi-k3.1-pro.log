@@ -1,0 +1,21 @@
+turn  1 done spent=0.2234 CNY A=下面是一个**单文件、C B=改动要点： 1. 实现基
+turn  2 done spent=0.4929 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn  3 done spent=0.7974 CNY A=本轮改动要点：  1.  B=改动要点： 1. 定义统
+turn  4 done spent=1.1802 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn  5 done spent=1.5711 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn  6 done spent=2.0015 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn  7 done spent=2.4248 CNY A=本轮改动要点：  1.  B=改动要点： 1. Wor
+turn  8 done spent=2.9085 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn  9 done spent=3.3474 CNY A=本轮改动要点：  1.  B=改动要点： 1. `No
+turn 10 done spent=3.7933 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn 11 done spent=4.2943 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn 12 done spent=4.7649 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn 13 done spent=5.2591 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增全
+turn 14 done spent=5.7382 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn 15 done spent=6.2635 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn 16 done spent=6.9230 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn 17 done spent=7.2462 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn 18 done spent=7.4580 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+turn 19 done spent=8.1150 CNY A=本轮改动要点：  1.  B=改动要点： 1. 修复 
+turn 20 done spent=8.4958 CNY A=本轮改动要点：  1.  B=改动要点： 1. 新增 
+{"model": "kimi-k3.1-pro", "spent_cny": 8.495819, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 655811, "completion_tokens": 66056, "cached_tokens": 581632, "total_tokens": 721867, "cost_cny": 6.212257, "tool_calls": 0, "fetch_calls": 0}, "B": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 123233, "completion_tokens": 27289, "cached_tokens": 100352, "total_tokens": 150522, "cost_cny": 2.283561, "tool_calls": 0, "fetch_calls": 0, "compressor": {"mode": "ast", "calls": 0, "cost_cny": 0.0, "summary_tokens": 11588, "digest_elapsed": 0.0171}}}

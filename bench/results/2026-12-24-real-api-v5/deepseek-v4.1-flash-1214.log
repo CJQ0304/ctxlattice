@@ -1,0 +1,21 @@
+turn  1 done spent=0.0440 CNY A=# 第 1 轮：最小可运 B=# 第 1 轮：最小可编
+turn  2 done spent=0.0771 CNY A=# 第 2 轮：节点注册 B=本轮改动要点： 1. 新
+turn  3 done spent=0.1082 CNY A=# 第 3 轮：文本协议 B=第03轮改动摘要（文本协
+turn  4 done spent=0.1334 CNY A=# 第 4 轮：心跳与在 B=第04轮改动要点（心跳）
+turn  5 done spent=0.1503 CNY A=# 第 5 轮：故障检测 B=第05轮故障检测改动摘要
+turn  6 done spent=0.1720 CNY A=# 第 6 轮：任务队列 B=第06轮任务队列改动： 
+turn  7 done spent=0.1908 CNY A=# 第 7 轮：模拟任务 B=第07轮改动摘要（模拟任
+turn  8 done spent=0.2126 CNY A=# 第 8 轮：结果收集 B=第08轮工作记忆： - 
+turn  9 done spent=0.2328 CNY A=# 第 9 轮：轮询/最 B=第09轮工作记忆： - 
+turn 10 done spent=0.2548 CNY A=# 第 10 轮：任务重 B=第10轮工作记忆： - 
+turn 11 done spent=0.2755 CNY A=# 第 11 轮：非阻塞 B=第11轮工作记忆： - 
+turn 12 done spent=0.3037 CNY A=# 第 12 轮：线程安 B=第11轮工作记忆： - 
+turn 13 done spent=0.3217 CNY A=# 第 13 轮：优雅退 B=第13轮工作记忆： - 
+turn 14 done spent=0.3417 CNY A=# 第 14 轮：基础日 B=第14轮工作记忆： - 
+turn 15 done spent=0.3690 CNY A=# 第 15 轮：客户端 B=第15轮工作记忆： - 
+turn 16 done spent=0.3988 CNY A=# 第 16 轮：错误处 B=第16轮工作记忆： - 
+turn 17 done spent=0.4207 CNY A=# 第 17 轮：故障注 B=第17轮工作记忆： - 
+turn 18 done spent=0.4354 CNY A=# 第 18 轮：构建脚 B=第18轮工作记忆： - 
+turn 19 done spent=0.5153 CNY A=# 第 19 轮：修复与 B=第19轮工作记忆（修复与
+turn 20 done spent=0.5548 CNY A=# 第 20 轮：REA B=第20轮工作记忆（REA
+{"model": "deepseek-v4.1-flash-1214", "spent_cny": 0.554782, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 321500, "completion_tokens": 33836, "cached_tokens": 298752, "total_tokens": 355336, "cost_cny": 0.328135, "tool_calls": 0, "fetch_calls": 0}, "B": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 72985, "completion_tokens": 15222, "cached_tokens": 65216, "total_tokens": 88207, "cost_cny": 0.139924, "tool_calls": 0, "fetch_calls": 0, "compressor": {"calls": 20, "prompt_tokens": 18840, "cached_tokens": 1920, "completion_tokens": 6601, "cost_cny": 0.086723}}}

@@ -1,0 +1,21 @@
+turn  1 done spent=0.0265 CNY A=# 第 1 轮：最小骨架 B=本轮改动要点： 1. 单
+turn  2 done spent=0.0497 CNY A=# 第 2 轮：节点注册 B=本轮改动要点： 1. w
+turn  3 done spent=0.0739 CNY A=# 第 3 轮：文本协议 B=【本轮改动要点】 1. 
+turn  4 done spent=0.0959 CNY A=# 第 4 轮：心跳与在 B=本轮改动要点： 1. 新
+turn  5 done spent=0.1173 CNY A=# 第 5 轮：故障检测 B=【本轮改动要点】 1. 
+turn  6 done spent=0.1426 CNY A=# 第 6 轮：任务队列 B=本轮改动要点： 1. 新
+turn  7 done spent=0.1586 CNY A=# 第 7 轮：模拟任务 B=【本轮改动要点】 1. 
+turn  8 done spent=0.1780 CNY A=# 第 8 轮：结果收集 B=【本轮改动要点】 1. 
+turn  9 done spent=0.2001 CNY A=# 第 9 轮：轮询负载 B=【本轮改动要点】 1. 
+turn 10 done spent=0.2213 CNY A=# 第 10 轮：任务重 B=【本轮改动要点】 1. 
+turn 11 done spent=0.2581 CNY A=# 第 11 轮：多线程 B=【本轮改动要点】 1. 
+turn 12 done spent=0.2874 CNY A=# 第 12 轮：线程安 B=【本轮改动要点】 1. 
+turn 13 done spent=0.3100 CNY A=# 第 13 轮：优雅退 B=【本轮改动要点】 1. 
+turn 14 done spent=0.3335 CNY A=# 第 14 轮：基础日 B=【本轮改动要点】 1. 
+turn 15 done spent=0.3694 CNY A=# 第 15 轮：客户端 B=【本轮改动要点】 1. 
+turn 16 done spent=0.4076 CNY A=# 第 16 轮：错误处 B=【本轮改动要点】 1. 
+turn 17 done spent=0.4371 CNY A=# 第 17 轮：故障注 B=【本轮改动要点】 1. 
+turn 18 done spent=0.4566 CNY A=# 第 18 轮：构建脚 B=【本轮改动要点】 1. 
+turn 19 done spent=0.5056 CNY A=# 第 19 轮：修复与 B=【本轮改动要点】 1. 
+turn 20 done spent=0.5547 CNY A=# 第 20 轮：REA B=【本轮改动要点】 1. 
+{"model": "deepseek-v4.1-flash-1214", "spent_cny": 0.554697, "aborted": null, "A": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 291448, "completion_tokens": 34776, "cached_tokens": 279360, "total_tokens": 326224, "cost_cny": 0.313557, "tool_calls": 0, "fetch_calls": 0}, "B": {"turns_completed": 20, "api_calls": 20, "prompt_tokens": 143614, "completion_tokens": 25003, "cached_tokens": 125568, "total_tokens": 168617, "cost_cny": 0.241139, "tool_calls": 0, "fetch_calls": 0, "compressor": {"mode": "ast", "calls": 0, "cost_cny": 0.0, "summary_tokens": 13967, "digest_elapsed": 0.0154}}}
