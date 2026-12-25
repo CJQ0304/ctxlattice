@@ -1,15 +1,16 @@
 # 实测结果（2026-10-28 · v0.1）
 
-> 复现：`C:\anaconda3\python.exe -m ctxlattice.bench --label rerun` 与 `... --session-len 8`
+> **本页是 2026-10-28 的历史基线记录。** 2026-12-23 复测后的现行结论见
+> [`CONCLUSION.md`](CONCLUSION.md)（尤其：旧边界方案在 ≤30 轮短会话下全部未回本；
+> 主线收益来自实时记忆组件）。
+
+> 复现：`python -m ctxlattice.bench --label rerun` 与 `... --session-len 8`
 > 口径：[`docs/design/MEASUREMENT-SPEC.md`](../docs/design/MEASUREMENT-SPEC.md)
 > 语料与剧本来源见各 `bench/transcripts/*.meta.json` —— **回复是回放的，不是模型生成的**，所以这是「离线回放」而非「生产实测」。
 >
-> ⚠️ **解释器是复现条件的一部分，必须写进命令里。** 本机有两套 python：
-> `python`（managed `~/.local/binaries/python/3.13.12`）**没有** `tiktoken`，
-> `C:\anaconda3\python.exe`（3.13.5）有 `tiktoken 0.13.0`。
-> 用前者跑会**静默**退到 `estimate` 口径 —— 不会报错、不会少一行，只是数字换了个人算，
-> 而下一个复现的人（或下一个自己）会合理地把它当成回归。
-> **判据：跑完看 `summary.json` 的 `mode` 字段，三份都必须是 `exact`。**
+> ⚠️ **解释器是复现条件的一部分，必须写进命令里。** 没有 `tiktoken` 的解释器会跑到 `estimate` 口径
+> —— 不会报错、不会少一行，只是数字换了算法，而下一个复现的人会合理地把它当成回归。
+> 请使用装有 `tiktoken` 的解释器，并记录其版本；**判据：跑完看 `summary.json` 的 `mode` 字段，三份都必须是 `exact`。**
 >
 > ⚠️ **本页所有数字都是 `mode=exact`（`tiktoken:o200k_base:2024-07`）跑出来的。**
 > 没有 `tiktoken` 的解释器会退到 `estimate:ceil(chars/2)`，那套数**正负号都不一样**
@@ -127,10 +128,10 @@ N=24 时（边界更稀）：输入 +15.1%、成本 δ=0.1 **+4.4%**。
 
 ```bash
 # 复现当前代码（注意解释器：必须是有 tiktoken 的那个，否则是 estimate 口径）
-C:/anaconda3/python.exe -m ctxlattice.bench --out /tmp/exact-check
+python -m ctxlattice.bench --out /tmp/exact-check
 diff -r /tmp/exact-check bench/results/verify-exact && echo "SAME（payload 正文未变）"
 # cross8 口径
-C:/anaconda3/python.exe -m ctxlattice.bench --session-len 8 --out /tmp/cross8-check
+python -m ctxlattice.bench --session-len 8 --out /tmp/cross8-check
 diff -r /tmp/cross8-check bench/results/verify-cross8 && echo "SAME"
 ```
 

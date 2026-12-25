@@ -104,7 +104,7 @@ python -m ctxlattice.bench -h                 # 全部开关
 > 跑完先看 `summary.json` 里的 `mode`，三份都必须是 `exact` 才能对外引用数字。
 
 口径与禁止声称的结论见 [`docs/design/MEASUREMENT-SPEC.md`](docs/design/MEASUREMENT-SPEC.md)。
-实测结果见 [`bench/results/`](bench/results/)。
+现行复测结论见 [`bench/CONCLUSION.md`](bench/CONCLUSION.md)；真实 API 双臂实测报告见 [`bench/REAL-API-AST-REPORT.md`](bench/REAL-API-AST-REPORT.md)；历史基线结果见 [`bench/results/`](bench/results/)。
 
 ## 轨迹层与工具循环
 

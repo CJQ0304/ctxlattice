@@ -1,0 +1,260 @@
+{
+  "mode": "exact",
+  "scenarios": [
+    {
+      "A": {
+        "arm": "A",
+        "fallback_results": 0,
+        "inline_results": 0,
+        "payload_tokens": [
+          1253
+        ],
+        "peak_step_tokens": 1253,
+        "raw_artifact_chars_in_window": 0,
+        "steps": 1,
+        "stop_reason": "final",
+        "stored_results": 0,
+        "total_input_tokens": 1253
+      },
+      "B": {
+        "arm": "B",
+        "fallback_results": 0,
+        "inline_results": 0,
+        "payload_tokens": [
+          1253
+        ],
+        "peak_step_tokens": 1253,
+        "raw_artifact_chars_in_window": 0,
+        "steps": 1,
+        "stop_reason": "final",
+        "stored_results": 0,
+        "total_input_tokens": 1253
+      },
+      "label": "无工具",
+      "raw_chars_saving_pct": 0.0,
+      "scenario": "plain_no_tool",
+      "token_saving_pct": 0.0
+    },
+    {
+      "A": {
+        "arm": "A",
+        "fallback_results": 0,
+        "inline_results": 1,
+        "payload_tokens": [
+          1253,
+          1309
+        ],
+        "peak_step_tokens": 1309,
+        "raw_artifact_chars_in_window": 108,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 0,
+        "total_input_tokens": 2562
+      },
+      "B": {
+        "arm": "B",
+        "fallback_results": 0,
+        "inline_results": 1,
+        "payload_tokens": [
+          1253,
+          1309
+        ],
+        "peak_step_tokens": 1309,
+        "raw_artifact_chars_in_window": 108,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 0,
+        "total_input_tokens": 2562
+      },
+      "label": "1 个工具结果 108B（≤256B，不外置）",
+      "raw_chars_saving_pct": 0.0,
+      "scenario": "single:small.txt",
+      "token_saving_pct": 0.0
+    },
+    {
+      "A": {
+        "arm": "A",
+        "fallback_results": 0,
+        "inline_results": 1,
+        "payload_tokens": [
+          1253,
+          1393
+        ],
+        "peak_step_tokens": 1393,
+        "raw_artifact_chars_in_window": 324,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 0,
+        "total_input_tokens": 2646
+      },
+      "B": {
+        "arm": "B",
+        "fallback_results": 0,
+        "inline_results": 0,
+        "payload_tokens": [
+          1253,
+          1463
+        ],
+        "peak_step_tokens": 1463,
+        "raw_artifact_chars_in_window": 0,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 1,
+        "total_input_tokens": 2716
+      },
+      "label": "1 个工具结果 324B",
+      "raw_chars_saving_pct": 100.0,
+      "scenario": "single:medium.txt",
+      "token_saving_pct": -2.65
+    },
+    {
+      "A": {
+        "arm": "A",
+        "fallback_results": 0,
+        "inline_results": 1,
+        "payload_tokens": [
+          1253,
+          1531
+        ],
+        "peak_step_tokens": 1531,
+        "raw_artifact_chars_in_window": 666,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 0,
+        "total_input_tokens": 2784
+      },
+      "B": {
+        "arm": "B",
+        "fallback_results": 0,
+        "inline_results": 0,
+        "payload_tokens": [
+          1253,
+          1473
+        ],
+        "peak_step_tokens": 1473,
+        "raw_artifact_chars_in_window": 0,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 1,
+        "total_input_tokens": 2726
+      },
+      "label": "1 个工具结果 666B",
+      "raw_chars_saving_pct": 100.0,
+      "scenario": "single:medium2.txt",
+      "token_saving_pct": 2.08
+    },
+    {
+      "A": {
+        "arm": "A",
+        "fallback_results": 0,
+        "inline_results": 1,
+        "payload_tokens": [
+          1253,
+          2015
+        ],
+        "peak_step_tokens": 2015,
+        "raw_artifact_chars_in_window": 1886,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 0,
+        "total_input_tokens": 3268
+      },
+      "B": {
+        "arm": "B",
+        "fallback_results": 0,
+        "inline_results": 0,
+        "payload_tokens": [
+          1253,
+          1472
+        ],
+        "peak_step_tokens": 1472,
+        "raw_artifact_chars_in_window": 0,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 1,
+        "total_input_tokens": 2725
+      },
+      "label": "1 个工具结果 1886B",
+      "raw_chars_saving_pct": 100.0,
+      "scenario": "single:large2k.txt",
+      "token_saving_pct": 16.62
+    },
+    {
+      "A": {
+        "arm": "A",
+        "fallback_results": 0,
+        "inline_results": 1,
+        "payload_tokens": [
+          1253,
+          3511
+        ],
+        "peak_step_tokens": 3511,
+        "raw_artifact_chars_in_window": 5700,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 0,
+        "total_input_tokens": 4764
+      },
+      "B": {
+        "arm": "B",
+        "fallback_results": 0,
+        "inline_results": 0,
+        "payload_tokens": [
+          1253,
+          1478
+        ],
+        "peak_step_tokens": 1478,
+        "raw_artifact_chars_in_window": 0,
+        "steps": 2,
+        "stop_reason": "final",
+        "stored_results": 1,
+        "total_input_tokens": 2731
+      },
+      "label": "1 个工具结果 5700B",
+      "raw_chars_saving_pct": 100.0,
+      "scenario": "single:large6k.txt",
+      "token_saving_pct": 42.67
+    },
+    {
+      "A": {
+        "arm": "A",
+        "fallback_results": 0,
+        "inline_results": 3,
+        "payload_tokens": [
+          1253,
+          1929,
+          2605,
+          3281
+        ],
+        "peak_step_tokens": 3281,
+        "raw_artifact_chars_in_window": 10332,
+        "steps": 4,
+        "stop_reason": "final",
+        "stored_results": 0,
+        "total_input_tokens": 9068
+      },
+      "B": {
+        "arm": "B",
+        "fallback_results": 0,
+        "inline_results": 1,
+        "payload_tokens": [
+          1253,
+          1470,
+          1530,
+          1590,
+          2308
+        ],
+        "peak_step_tokens": 2308,
+        "raw_artifact_chars_in_window": 1722,
+        "steps": 5,
+        "stop_reason": "final",
+        "stored_results": 3,
+        "total_input_tokens": 8151
+      },
+      "label": "3 个产物各 1722B + 取回 1 份",
+      "raw_chars_saving_pct": 83.33,
+      "scenario": "multi_fetch",
+      "token_saving_pct": 10.11
+    }
+  ]
+}
